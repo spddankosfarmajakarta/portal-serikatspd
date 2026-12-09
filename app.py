@@ -1,7 +1,7 @@
 import streamlit as st
 
 st.set_page_config(
-    page_title="Portal Serikat Pekerja",
+    page_title="Portal Serikat SPD",
     page_icon="🏢",
     layout="centered"
 )
