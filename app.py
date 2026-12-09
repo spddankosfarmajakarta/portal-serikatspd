@@ -6,7 +6,7 @@ st.set_page_config(
     layout="centered"
 )
 
-st.title("🏢 Portal Serikat Pekerja")
+st.title("🏢 Portal Serikat SPD")
 
 tab1, tab2 = st.tabs(["Daftar", "Login"])
 
