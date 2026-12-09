@@ -1,54 +1,38 @@
 import streamlit as st
+from supabase import create_client
 
-st.set_page_config(
-    page_title="Portal Serikat SPD",
-    page_icon="🏢",
-    layout="centered"
+SUPABASE_URL = st.secrets["SUPABASE_URL"]
+SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
+
+supabase = create_client(
+    SUPABASE_URL,
+    SUPABASE_KEY
 )
 
-st.title("🏢 Portal Serikat SPD")
+st.title("🏢 Portal Serikat Pekerja")
 
-tab1, tab2 = st.tabs(["Daftar", "Login"])
+email = st.text_input("Email")
 
-with tab1:
-    st.header("Daftar Anggota")
+password = st.text_input(
+    "Password",
+    type="password"
+)
 
-    email = st.text_input("Email", key="reg_email")
-    password = st.text_input(
-        "Password",
-        type="password",
-        key="reg_password"
-    )
+if st.button("Daftar"):
 
-    confirm_password = st.text_input(
-        "Konfirmasi Password",
-        type="password",
-        key="reg_confirm"
-    )
+    try:
 
-    if st.button("Daftar"):
+        result = supabase.auth.sign_up(
+            {
+                "email": email,
+                "password": password,
+            }
+        )
 
-        if not email:
-            st.error("Email wajib diisi")
+        st.success(
+            "Registrasi berhasil. Silakan cek email untuk verifikasi."
+        )
 
-        elif len(password) < 8:
-            st.error("Password minimal 8 karakter")
+    except Exception as e:
 
-        elif password != confirm_password:
-            st.error("Konfirmasi password tidak sama")
-
-        else:
-            st.success("Validasi berhasil")
-
-with tab2:
-    st.header("Login")
-
-    st.text_input("Email", key="login_email")
-
-    st.text_input(
-        "Password",
-        type="password",
-        key="login_password"
-    )
-
-    st.button("Masuk")
+        st.error(str(e))
