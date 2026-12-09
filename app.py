@@ -3,22 +3,52 @@ import streamlit as st
 st.set_page_config(
     page_title="Portal Serikat Pekerja",
     page_icon="🏢",
-    layout="wide"
+    layout="centered"
 )
 
 st.title("🏢 Portal Serikat Pekerja")
 
-st.markdown("---")
+tab1, tab2 = st.tabs(["Daftar", "Login"])
 
-st.subheader("Menu")
+with tab1:
+    st.header("Daftar Anggota")
 
-col1, col2, col3 = st.columns(3)
+    email = st.text_input("Email", key="reg_email")
+    password = st.text_input(
+        "Password",
+        type="password",
+        key="reg_password"
+    )
 
-with col1:
-    st.button("Daftar Anggota")
+    confirm_password = st.text_input(
+        "Konfirmasi Password",
+        type="password",
+        key="reg_confirm"
+    )
 
-with col2:
-    st.button("Login")
+    if st.button("Daftar"):
 
-with col3:
-    st.button("Tentang")
+        if not email:
+            st.error("Email wajib diisi")
+
+        elif len(password) < 8:
+            st.error("Password minimal 8 karakter")
+
+        elif password != confirm_password:
+            st.error("Konfirmasi password tidak sama")
+
+        else:
+            st.success("Validasi berhasil")
+
+with tab2:
+    st.header("Login")
+
+    st.text_input("Email", key="login_email")
+
+    st.text_input(
+        "Password",
+        type="password",
+        key="login_password"
+    )
+
+    st.button("Masuk")
