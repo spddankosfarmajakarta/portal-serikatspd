@@ -87,9 +87,22 @@ if st.session_state.logged_in:
         ]
     )
 
-    department = st.text_input(
-        "Departemen"
-    )
+    dept_response = (
+    supabase
+    .table("departments")
+    .select("department_name")
+    .execute()
+)
+
+dept_list = [
+    row["department_name"]
+    for row in dept_response.data
+]
+
+department = st.selectbox(
+    "Departemen",
+    dept_list
+)
 
     join_date = st.date_input(
         "Tanggal Bergabung"
