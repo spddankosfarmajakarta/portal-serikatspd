@@ -1,6 +1,10 @@
 import streamlit as st
 from supabase import create_client
 
+# =========================
+# KONFIGURASI
+# =========================
+
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
 SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
 
@@ -9,17 +13,42 @@ supabase = create_client(
     SUPABASE_KEY
 )
 
-st.title("🏢 Portal Serikat Pekerja")
+st.set_page_config(
+    page_title="Portal Serikat SPD",
+    page_icon="🏢",
+    layout="centered"
+)
 
-tab1, tab2 = st.tabs(["Sign Up", "Sign In"])
+# =========================
+# HEADER
+# =========================
 
-# -----------------------
+st.image(
+    "logo.png",
+    width=250
+)
+
+st.title("Portal Serikat SPD")
+
+st.markdown(
+    "### Sistem Informasi Serikat Pekerja SPD Dankos Farma Jakarta"
+)
+
+st.markdown("---")
+
+# =========================
+# TAB MENU
+# =========================
+
+tab1, tab2 = st.tabs(["📝 Sign Up", "🔐 Sign In"])
+
+# =========================
 # SIGN UP
-# -----------------------
+# =========================
 
 with tab1:
 
-    st.subheader("Daftar Anggota")
+    st.subheader("Pendaftaran Anggota")
 
     signup_email = st.text_input(
         "Email",
@@ -32,40 +61,64 @@ with tab1:
         key="signup_password"
     )
 
+    signup_confirm = st.text_input(
+        "Konfirmasi Password",
+        type="password",
+        key="signup_confirm"
+    )
+
     if st.button("Daftar"):
 
-        try:
+        if not signup_email:
 
-            supabase.auth.sign_up(
-                {
-                    "email": signup_email,
-                    "password": signup_password,
-                }
+            st.error("Email wajib diisi")
+
+        elif len(signup_password) < 8:
+
+            st.error(
+                "Password minimal 8 karakter"
             )
 
-            st.success(
-                "Registrasi berhasil. Silakan cek email."
+        elif signup_password != signup_confirm:
+
+            st.error(
+                "Konfirmasi password tidak sama"
             )
 
-        except Exception as e:
+        else:
 
-            st.error(str(e))
+            try:
 
-# -----------------------
+                supabase.auth.sign_up(
+                    {
+                        "email": signup_email,
+                        "password": signup_password,
+                    }
+                )
+
+                st.success(
+                    "Registrasi berhasil. Silakan cek email untuk verifikasi akun."
+                )
+
+            except Exception as e:
+
+                st.error(str(e))
+
+# =========================
 # SIGN IN
-# -----------------------
+# =========================
 
 with tab2:
 
-    st.subheader("Login")
+    st.subheader("Login Anggota")
 
     login_email = st.text_input(
-        "Email Login",
+        "Email",
         key="login_email"
     )
 
     login_password = st.text_input(
-        "Password Login",
+        "Password",
         type="password",
         key="login_password"
     )
@@ -83,11 +136,8 @@ with tab2:
 
             st.success("Login berhasil")
 
-            st.json(
-                {
-                    "email":
-                    result.user.email
-                }
+            st.write(
+                f"Selamat datang, {result.user.email}"
             )
 
         except Exception as e:
