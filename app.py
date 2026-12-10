@@ -185,4 +185,42 @@ with tab2:
                 "Tanggal Bergabung"
             )
 
-         
+            phone = st.text_input(
+                "Nomor HP"
+            )
+
+            alamat = st.text_area(
+                "Alamat Rumah"
+            )
+
+            if st.button(
+                "Simpan Biodata"
+            ):
+
+                supabase.table(
+                    "members"
+                ).insert(
+                    {
+                        "auth_user_id": user_id,
+                        "email": result.user.email,
+                        "name": nama,
+                        "nik": nik,
+                        "gender": gender,
+                        "department": department,
+                        "join_date": str(join_date),
+                        "phone": phone,
+                        "alamat_rumah": alamat,
+                        "status": "PENDING",
+                        "profile_completed": True,
+                        "profile_verified": False,
+                        "registration_date": str(date.today())
+                    }
+                ).execute()
+
+                st.success(
+                    "Biodata berhasil disimpan"
+                )
+
+        except Exception as e:
+
+            st.error(str(e))
