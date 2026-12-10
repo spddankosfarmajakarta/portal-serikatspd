@@ -1,9 +1,10 @@
 import streamlit as st
 from supabase import create_client
+from datetime import date
 
-# =========================
-# CONFIG
-# =========================
+# =====================================================
+# SUPABASE
+# =====================================================
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
 SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
@@ -13,15 +14,19 @@ supabase = create_client(
     SUPABASE_KEY
 )
 
+# =====================================================
+# PAGE CONFIG
+# =====================================================
+
 st.set_page_config(
     page_title="Portal Serikat SPD",
     page_icon="🏢",
     layout="centered"
 )
 
-# =========================
+# =====================================================
 # HEADER
-# =========================
+# =====================================================
 
 st.image(
     "Logo.jpg",
@@ -36,17 +41,17 @@ st.caption(
 
 st.divider()
 
-# =========================
-# MENU
-# =========================
+# =====================================================
+# TAB MENU
+# =====================================================
 
 tab1, tab2 = st.tabs(
     ["📝 Sign Up", "🔐 Sign In"]
 )
 
-# =========================
+# =====================================================
 # SIGN UP
-# =========================
+# =====================================================
 
 with tab1:
 
@@ -91,7 +96,7 @@ with tab1:
 
             try:
 
-                result = supabase.auth.sign_up(
+                supabase.auth.sign_up(
                     {
                         "email": signup_email,
                         "password": signup_password
@@ -106,9 +111,9 @@ with tab1:
 
                 st.error(str(e))
 
-# =========================
+# =====================================================
 # SIGN IN
-# =========================
+# =====================================================
 
 with tab2:
 
@@ -132,9 +137,11 @@ with tab2:
             result = supabase.auth.sign_in_with_password(
                 {
                     "email": login_email,
-                    "password": login_password,
+                    "password": login_password
                 }
             )
+
+            user_id = result.user.id
 
             st.success(
                 "Login berhasil"
@@ -145,9 +152,37 @@ with tab2:
             )
 
             st.write(
-                f"User ID: {result.user.id}"
+                f"User ID : {user_id}"
             )
 
-        except Exception as e:
+            st.divider()
 
-            st.error(str(e))
+            st.subheader(
+                "Lengkapi Biodata Anggota"
+            )
+
+            nama = st.text_input(
+                "Nama Lengkap"
+            )
+
+            nik = st.text_input(
+                "NIK"
+            )
+
+            gender = st.selectbox(
+                "Jenis Kelamin",
+                [
+                    "Laki-laki",
+                    "Perempuan"
+                ]
+            )
+
+            department = st.text_input(
+                "Departemen"
+            )
+
+            join_date = st.date_input(
+                "Tanggal Bergabung"
+            )
+
+         
