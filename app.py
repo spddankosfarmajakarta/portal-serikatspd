@@ -24,7 +24,7 @@ st.set_page_config(
 # =========================
 
 st.image(
-    "Logo.png",
+    "Logo.jpg",
     width=250
 )
 
