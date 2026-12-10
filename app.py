@@ -2,7 +2,7 @@ import streamlit as st
 from supabase import create_client
 
 # =========================
-# KONFIGURASI
+# CONFIG
 # =========================
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
@@ -24,23 +24,25 @@ st.set_page_config(
 # =========================
 
 st.image(
-    "Logo.jpg",
+    "logo.png",
     width=250
 )
 
 st.title("Portal Serikat SPD")
 
-st.markdown(
-    "### Sistem Informasi Serikat Pekerja SPD Dankos Farma Jakarta"
+st.caption(
+    "Serikat Pekerja Dankos Farma Jakarta"
 )
 
-st.markdown("---")
+st.divider()
 
 # =========================
-# TAB MENU
+# MENU
 # =========================
 
-tab1, tab2 = st.tabs(["📝 Sign Up", "🔐 Sign In"])
+tab1, tab2 = st.tabs(
+    ["📝 Sign Up", "🔐 Sign In"]
+)
 
 # =========================
 # SIGN UP
@@ -89,10 +91,10 @@ with tab1:
 
             try:
 
-                supabase.auth.sign_up(
+                result = supabase.auth.sign_up(
                     {
                         "email": signup_email,
-                        "password": signup_password,
+                        "password": signup_password
                     }
                 )
 
@@ -134,12 +136,16 @@ with tab2:
                 }
             )
 
-            st.success("Login berhasil")
+            st.success(
+                "Login berhasil"
+            )
 
             st.write(
-                f"Selamat datang,st.write(
-    f"User ID: {result.user.id}"
-) {result.user.email}"
+                f"Selamat datang, {result.user.email}"
+            )
+
+            st.write(
+                f"User ID: {result.user.id}"
             )
 
         except Exception as e:
