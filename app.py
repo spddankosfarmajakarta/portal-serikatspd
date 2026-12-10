@@ -3,7 +3,7 @@ from supabase import create_client
 from datetime import date
 
 # =====================================================
-# SUPABASE
+# CONFIG
 # =====================================================
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
@@ -14,10 +14,6 @@ supabase = create_client(
     SUPABASE_KEY
 )
 
-# =====================================================
-# PAGE CONFIG
-# =====================================================
-
 st.set_page_config(
     page_title="Portal Serikat SPD",
     page_icon="🏢",
@@ -25,13 +21,23 @@ st.set_page_config(
 )
 
 # =====================================================
+# SESSION
+# =====================================================
+
+if "logged_in" not in st.session_state:
+    st.session_state.logged_in = False
+
+if "user_email" not in st.session_state:
+    st.session_state.user_email = ""
+
+if "user_id" not in st.session_state:
+    st.session_state.user_id = ""
+
+# =====================================================
 # HEADER
 # =====================================================
 
-st.image(
-    "Logo.jpg",
-    width=250
-)
+st.image("Logo.jpg", width=250)
 
 st.title("Portal Serikat SPD")
 
@@ -42,185 +48,245 @@ st.caption(
 st.divider()
 
 # =====================================================
-# TAB MENU
+# DASHBOARD SETELAH LOGIN
 # =====================================================
 
-tab1, tab2 = st.tabs(
-    ["📝 Sign Up", "🔐 Sign In"]
-)
+if st.session_state.logged_in:
 
-# =====================================================
-# SIGN UP
-# =====================================================
-
-with tab1:
-
-    st.subheader("Pendaftaran Anggota")
-
-    signup_email = st.text_input(
-        "Email",
-        key="signup_email"
+    st.success(
+        f"Selamat datang, {st.session_state.user_email}"
     )
 
-    signup_password = st.text_input(
-        "Password",
-        type="password",
-        key="signup_password"
+    st.write(
+        f"User ID: {st.session_state.user_id}"
     )
 
-    signup_confirm = st.text_input(
-        "Konfirmasi Password",
-        type="password",
-        key="signup_confirm"
+    if st.button("Logout"):
+
+        st.session_state.logged_in = False
+        st.session_state.user_email = ""
+        st.session_state.user_id = ""
+
+        st.rerun()
+
+    st.divider()
+
+    st.subheader(
+        "Lengkapi Biodata Anggota"
     )
 
-    if st.button("Daftar"):
+    nama = st.text_input("Nama Lengkap")
 
-        if not signup_email:
+    nik = st.text_input("NIK")
 
-            st.error("Email wajib diisi")
-
-        elif len(signup_password) < 8:
-
-            st.error(
-                "Password minimal 8 karakter"
-            )
-
-        elif signup_password != signup_confirm:
-
-            st.error(
-                "Konfirmasi password tidak sama"
-            )
-
-        else:
-
-            try:
-
-                supabase.auth.sign_up(
-                    {
-                        "email": signup_email,
-                        "password": signup_password
-                    }
-                )
-
-                st.success(
-                    "Registrasi berhasil. Silakan cek email untuk verifikasi akun."
-                )
-
-            except Exception as e:
-
-                st.error(str(e))
-
-# =====================================================
-# SIGN IN
-# =====================================================
-
-with tab2:
-
-    st.subheader("Login Anggota")
-
-    login_email = st.text_input(
-        "Email",
-        key="login_email"
+    gender = st.selectbox(
+        "Jenis Kelamin",
+        [
+            "Laki-laki",
+            "Perempuan"
+        ]
     )
 
-    login_password = st.text_input(
-        "Password",
-        type="password",
-        key="login_password"
+    department = st.text_input(
+        "Departemen"
     )
 
-    if st.button("Masuk"):
+    join_date = st.date_input(
+        "Tanggal Bergabung"
+    )
+
+    phone = st.text_input(
+        "Nomor HP"
+    )
+
+    alamat = st.text_area(
+        "Alamat Rumah"
+    )
+
+    if st.button("Simpan Biodata"):
 
         try:
 
-            result = supabase.auth.sign_in_with_password(
+            supabase.table("members").insert(
                 {
-                    "email": login_email,
-                    "password": login_password
-                }
-            )
+                    "auth_user_id":
+                        st.session_state.user_id,
 
-            user_id = result.user.id
+                    "email":
+                        st.session_state.user_email,
+
+                    "name":
+                        nama,
+
+                    "nik":
+                        nik,
+
+                    "gender":
+                        gender,
+
+                    "department":
+                        department,
+
+                    "join_date":
+                        str(join_date),
+
+                    "phone":
+                        phone,
+
+                    "alamat_rumah":
+                        alamat,
+
+                    "status":
+                        "PENDING",
+
+                    "profile_completed":
+                        True,
+
+                    "profile_verified":
+                        False,
+
+                    "registration_date":
+                        str(date.today())
+                }
+            ).execute()
 
             st.success(
-                "Login berhasil"
+                "Biodata berhasil disimpan"
             )
-
-            st.write(
-                f"Selamat datang, {result.user.email}"
-            )
-
-            st.write(
-                f"User ID : {user_id}"
-            )
-
-            st.divider()
-
-            st.subheader(
-                "Lengkapi Biodata Anggota"
-            )
-
-            nama = st.text_input(
-                "Nama Lengkap"
-            )
-
-            nik = st.text_input(
-                "NIK"
-            )
-
-            gender = st.selectbox(
-                "Jenis Kelamin",
-                [
-                    "Laki-laki",
-                    "Perempuan"
-                ]
-            )
-
-            department = st.text_input(
-                "Departemen"
-            )
-
-            join_date = st.date_input(
-                "Tanggal Bergabung"
-            )
-
-            phone = st.text_input(
-                "Nomor HP"
-            )
-
-            alamat = st.text_area(
-                "Alamat Rumah"
-            )
-
-            if st.button(
-                "Simpan Biodata"
-            ):
-
-                supabase.table(
-                    "members"
-                ).insert(
-                    {
-                        "auth_user_id": user_id,
-                        "email": result.user.email,
-                        "name": nama,
-                        "nik": nik,
-                        "gender": gender,
-                        "department": department,
-                        "join_date": str(join_date),
-                        "phone": phone,
-                        "alamat_rumah": alamat,
-                        "status": "PENDING",
-                        "profile_completed": True,
-                        "profile_verified": False,
-                        "registration_date": str(date.today())
-                    }
-                ).execute()
-
-                st.success(
-                    "Biodata berhasil disimpan"
-                )
 
         except Exception as e:
 
             st.error(str(e))
+
+# =====================================================
+# LOGIN / REGISTER
+# =====================================================
+
+else:
+
+    tab1, tab2 = st.tabs(
+        [
+            "📝 Sign Up",
+            "🔐 Sign In"
+        ]
+    )
+
+    # =====================
+    # SIGN UP
+    # =====================
+
+    with tab1:
+
+        st.subheader(
+            "Pendaftaran Anggota"
+        )
+
+        signup_email = st.text_input(
+            "Email",
+            key="signup_email"
+        )
+
+        signup_password = st.text_input(
+            "Password",
+            type="password",
+            key="signup_password"
+        )
+
+        signup_confirm = st.text_input(
+            "Konfirmasi Password",
+            type="password",
+            key="signup_confirm"
+        )
+
+        if st.button("Daftar"):
+
+            if not signup_email:
+
+                st.error(
+                    "Email wajib diisi"
+                )
+
+            elif len(signup_password) < 8:
+
+                st.error(
+                    "Password minimal 8 karakter"
+                )
+
+            elif signup_password != signup_confirm:
+
+                st.error(
+                    "Konfirmasi password tidak sama"
+                )
+
+            else:
+
+                try:
+
+                    supabase.auth.sign_up(
+                        {
+                            "email":
+                                signup_email,
+
+                            "password":
+                                signup_password
+                        }
+                    )
+
+                    st.success(
+                        "Registrasi berhasil. Silakan cek email."
+                    )
+
+                except Exception as e:
+
+                    st.error(str(e))
+
+    # =====================
+    # SIGN IN
+    # =====================
+
+    with tab2:
+
+        st.subheader(
+            "Login Anggota"
+        )
+
+        login_email = st.text_input(
+            "Email",
+            key="login_email"
+        )
+
+        login_password = st.text_input(
+            "Password",
+            type="password",
+            key="login_password"
+        )
+
+        if st.button("Masuk"):
+
+            try:
+
+                result = supabase.auth.sign_in_with_password(
+                    {
+                        "email":
+                            login_email,
+
+                        "password":
+                            login_password
+                    }
+                )
+
+                st.session_state.logged_in = True
+
+                st.session_state.user_email = (
+                    result.user.email
+                )
+
+                st.session_state.user_id = (
+                    result.user.id
+                )
+
+                st.rerun()
+
+            except Exception as e:
+
+                st.error(str(e))
