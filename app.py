@@ -137,7 +137,9 @@ with tab2:
             st.success("Login berhasil")
 
             st.write(
-                f"Selamat datang, {result.user.email}"
+                f"Selamat datang,st.write(
+    f"User ID: {result.user.id}"
+) {result.user.email}"
             )
 
         except Exception as e:
