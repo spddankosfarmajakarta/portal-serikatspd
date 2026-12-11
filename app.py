@@ -48,17 +48,13 @@ st.caption(
 st.divider()
 
 # =====================================================
-# DASHBOARD SETELAH LOGIN
+# HALAMAN SETELAH LOGIN
 # =====================================================
 
 if st.session_state.logged_in:
 
     st.success(
         f"Selamat datang, {st.session_state.user_email}"
-    )
-
-    st.write(
-        f"User ID: {st.session_state.user_id}"
     )
 
     if st.button("Logout"):
@@ -75,9 +71,13 @@ if st.session_state.logged_in:
         "Lengkapi Biodata Anggota"
     )
 
-    nama = st.text_input("Nama Lengkap")
+    nama = st.text_input(
+        "Nama Lengkap"
+    )
 
-    nik = st.text_input("NIK")
+    nik = st.text_input(
+        "NIK"
+    )
 
     gender = st.selectbox(
         "Jenis Kelamin",
@@ -87,23 +87,43 @@ if st.session_state.logged_in:
         ]
     )
 
-    dept_response = (
-    supabase
-    .table("departments")
-.select("department_name")
-.order("department_name")
-.execute()
-)
+    # =========================
+    # DEPARTMENT DROPDOWN
+    # =========================
 
-dept_list = [
-    row["department_name"]
-    for row in dept_response.data
-]
+    departments = []
 
-department = st.selectbox(
-    "Departemen",
-    dept_list
-)
+    try:
+
+        dept_response = (
+            supabase
+            .table("departments")
+            .select("department_name")
+            .order("department_name")
+            .execute()
+        )
+
+        departments = [
+            row["department_name"]
+            for row in dept_response.data
+        ]
+
+    except Exception as e:
+
+        st.error(
+            f"Gagal mengambil daftar departemen: {e}"
+        )
+
+    if not departments:
+
+        departments = [
+            "Belum Ada Department"
+        ]
+
+    department = st.selectbox(
+        "Departemen",
+        departments
+    )
 
     join_date = st.date_input(
         "Tanggal Bergabung"
@@ -121,7 +141,9 @@ department = st.selectbox(
 
         try:
 
-            supabase.table("members").insert(
+            supabase.table(
+                "members"
+            ).insert(
                 {
                     "auth_user_id":
                         st.session_state.user_id,
@@ -173,7 +195,7 @@ department = st.selectbox(
             st.error(str(e))
 
 # =====================================================
-# LOGIN / REGISTER
+# LOGIN DAN REGISTER
 # =====================================================
 
 else:
@@ -185,9 +207,9 @@ else:
         ]
     )
 
-    # =====================
+    # =========================
     # SIGN UP
-    # =====================
+    # =========================
 
     with tab1:
 
@@ -247,16 +269,18 @@ else:
                     )
 
                     st.success(
-                        "Registrasi berhasil. Silakan cek email."
+                        "Registrasi berhasil. Silakan cek email verifikasi."
                     )
 
                 except Exception as e:
 
-                    st.error(str(e))
+                    st.error(
+                        str(e)
+                    )
 
-    # =====================
+    # =========================
     # SIGN IN
-    # =====================
+    # =========================
 
     with tab2:
 
@@ -303,4 +327,6 @@ else:
 
             except Exception as e:
 
-                st.error(str(e))
+                st.error(
+                    str(e)
+                )
