@@ -97,9 +97,9 @@ if st.session_state.logged_in:
 
         dept_response = (
             supabase
-            .table("departements")
-            .select("departement_name")
-            .order("departement_name")
+            .table("departments")
+            .select("department_name")
+            .order("department_name")
             .execute()
         )
 
