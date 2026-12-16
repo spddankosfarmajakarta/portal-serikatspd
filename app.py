@@ -1,6 +1,7 @@
 import streamlit as st
 import streamlit.components.v1 as components
 from supabase import create_client
+from streamlit_cookies_controller import CookieController
 from datetime import date, datetime, timezone
 import pandas as pd
 import smtplib
@@ -9,7 +10,7 @@ import uuid
 import json
 
 # =====================================================
-# KONFIGURASI HALAMAN & SUPABASE
+# KONFIGURASI HALAMAN & COOKIE CONTROLLER
 # =====================================================
 st.set_page_config(
     page_title="Portal Serikat SPD",
@@ -17,6 +18,8 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+cookies = CookieController()
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
 SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
@@ -38,7 +41,7 @@ UNION_POSITIONS = [
 USER_ROLES = ["anggota", "pengurus", "bendahara", "sekretaris", "admin"]
 
 # =====================================================
-# SESSION STATE & RESTORE AUTH
+# SESSION STATE & PEMULIHAN SESI SAAT REFRESH
 # =====================================================
 defaults = {
     "logged_in": False,
@@ -48,12 +51,33 @@ defaults = {
     "refresh_token": "",
     "user_role": "anggota",
     "union_position": "Anggota",
+    "theme_mode": "Putih (Terang)",
 }
 for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
-if st.session_state.logged_in and st.session_state.access_token and st.session_state.refresh_token:
+# Baca tema tersimpan dari cookie jika ada
+saved_theme = cookies.get("spd_theme")
+if saved_theme in ["Putih (Terang)", "Hitam (Gelap)"]:
+    st.session_state.theme_mode = saved_theme
+
+# Pulihkan sesi login dari cookie saat halaman di-refresh
+if not st.session_state.logged_in:
+    saved_rt = cookies.get("spd_refresh_token")
+    if saved_rt:
+        try:
+            refreshed = supabase.auth.refresh_session(saved_rt)
+            if refreshed and refreshed.user and refreshed.session:
+                st.session_state.logged_in = True
+                st.session_state.user_email = refreshed.user.email or ""
+                st.session_state.user_id = str(refreshed.user.id)
+                st.session_state.access_token = refreshed.session.access_token
+                st.session_state.refresh_token = refreshed.session.refresh_token
+                cookies.set("spd_refresh_token", refreshed.session.refresh_token, max_age=60 * 60 * 24 * 7)
+        except Exception:
+            cookies.remove("spd_refresh_token")
+elif st.session_state.access_token and st.session_state.refresh_token:
     try:
         supabase.auth.set_session(
             st.session_state.access_token,
@@ -61,6 +85,179 @@ if st.session_state.logged_in and st.session_state.access_token and st.session_s
         )
     except Exception:
         st.session_state.logged_in = False
+
+
+# =====================================================
+# TEMA MODIS (HITAM / PUTIH) + ORNAMEN BIRU
+# =====================================================
+def apply_custom_theme(mode: str):
+    is_dark = mode == "Hitam (Gelap)"
+    if is_dark:
+        bg_main = "#090D16"
+        bg_surface = "#111827"
+        bg_sidebar = "#0D1322"
+        text_primary = "#F8FAFC"
+        text_muted = "#94A3B8"
+        border_color = "#1E293B"
+        blue_primary = "#3B82F6"
+        blue_secondary = "#1D4ED8"
+        blue_glow = "rgba(59, 130, 246, 0.18)"
+        input_bg = "#162033"
+    else:
+        bg_main = "#F8FAFC"
+        bg_surface = "#FFFFFF"
+        bg_sidebar = "#F1F5F9"
+        text_primary = "#0F172A"
+        text_muted = "#475569"
+        border_color = "#E2E8F0"
+        blue_primary = "#2563EB"
+        blue_secondary = "#1E40AF"
+        blue_glow = "rgba(37, 99, 235, 0.10)"
+        input_bg = "#FFFFFF"
+
+    st.markdown(
+        f"""
+        <style>
+        /* Latar utama & teks */
+        .stApp {{
+            background-color: {bg_main};
+            color: {text_primary};
+        }}
+        [data-testid="stHeader"] {{
+            background: transparent;
+        }}
+        [data-testid="stSidebar"] {{
+            background-color: {bg_sidebar};
+            border-right: 1px solid {border_color};
+        }}
+        [data-testid="stSidebar"] * {{
+            color: {text_primary};
+        }}
+        h1, h2, h3, h4, p, label, span, div {{
+            color: {text_primary};
+        }}
+        .stCaption, small {{
+            color: {text_muted} !important;
+        }}
+
+        /* Ornamen Banner Biru Atas */
+        .spd-top-accent {{
+            height: 6px;
+            width: 100%;
+            background: linear-gradient(90deg, {blue_secondary}, {blue_primary}, #38BDF8);
+            border-radius: 999px;
+            margin-bottom: 14px;
+            box-shadow: 0 2px 10px {blue_glow};
+        }}
+        .spd-hero-card {{
+            background: {bg_surface};
+            border: 1px solid {border_color};
+            border-left: 5px solid {blue_primary};
+            border-radius: 14px;
+            padding: 16px 20px;
+            box-shadow: 0 4px 16px {blue_glow};
+        }}
+        .spd-badge-blue {{
+            display: inline-block;
+            background: {blue_glow};
+            color: {blue_primary} !important;
+            border: 1px solid {blue_primary};
+            font-size: 12px;
+            font-weight: 600;
+            padding: 3px 10px;
+            border-radius: 999px;
+            margin-top: 4px;
+        }}
+
+        /* Kartu Kontainer & Metric */
+        [data-testid="stMetric"] {{
+            background-color: {bg_surface};
+            border: 1px solid {border_color};
+            border-top: 3px solid {blue_primary};
+            border-radius: 12px;
+            padding: 14px 16px;
+            box-shadow: 0 2px 10px {blue_glow};
+        }}
+        [data-testid="stMetricValue"] {{
+            color: {blue_primary} !important;
+            font-weight: 700;
+        }}
+        [data-testid="stVerticalBlockBorderWrapper"] {{
+            background-color: {bg_surface};
+            border-color: {border_color} !important;
+            border-radius: 14px !important;
+        }}
+
+        /* Tombol Ornamen Biru */
+        .stButton > button, [data-testid="stFormSubmitButton"] > button {{
+            background: linear-gradient(135deg, {blue_primary}, {blue_secondary}) !important;
+            color: #FFFFFF !important;
+            border: none !important;
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            padding: 0.5rem 1.1rem !important;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 12px {blue_glow};
+        }}
+        .stButton > button:hover, [data-testid="stFormSubmitButton"] > button:hover {{
+            opacity: 0.92;
+            transform: translateY(-1px);
+        }}
+
+        /* Input & Selectbox */
+        input, textarea, [data-baseweb="select"] > div {{
+            background-color: {input_bg} !important;
+            color: {text_primary} !important;
+            border-color: {border_color} !important;
+            border-radius: 10px !important;
+        }}
+
+        /* Tabs */
+        button[data-baseweb="tab"][aria-selected="true"] {{
+            color: {blue_primary} !important;
+            border-bottom-color: {blue_primary} !important;
+            font-weight: 700 !important;
+        }}
+
+        /* Kartu Foto Anggota */
+        .member-card {{
+            background: {bg_surface};
+            border: 1px solid {border_color};
+            border-bottom: 3px solid {blue_primary};
+            border-radius: 14px;
+            padding: 12px;
+            text-align: center;
+            box-shadow: 0 4px 12px {blue_glow};
+            margin-bottom: 12px;
+        }}
+        .member-avatar {{
+            width: 88px;
+            height: 88px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 3px solid {blue_primary};
+            margin: 0 auto 8px auto;
+            display: block;
+        }}
+        .member-avatar-placeholder {{
+            width: 88px;
+            height: 88px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, {blue_primary}, {blue_secondary});
+            color: #FFFFFF !important;
+            font-size: 28px;
+            font-weight: 700;
+            line-height: 88px;
+            margin: 0 auto 8px auto;
+            text-align: center;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+apply_custom_theme(st.session_state.theme_mode)
 
 
 # =====================================================
@@ -185,16 +382,16 @@ def fetch_activity_slides() -> list[dict]:
 
 def render_auto_carousel(slides: list[dict]):
     if not slides:
-        st.info("Belum ada foto hasil kegiatan pada `activities` atau bucket `activity-images`.")
+        st.info("Belum ada foto kegiatan di `activities` / `activity-images`.")
         return
 
     slides_json = json.dumps(slides)
     html_code = f"""
-    <div style="position:relative; width:100%; height:185px; border-radius:12px; overflow:hidden; border:1px solid #e2e8f0; background:#0f172a;">
+    <div style="position:relative; width:100%; height:175px; border-radius:14px; overflow:hidden; border:2px solid #2563EB; background:#0F172A; box-shadow:0 6px 18px rgba(37,99,235,0.2);">
         <img id="spd-slide-img" src="" alt="Kegiatan" style="width:100%; height:100%; object-fit:cover; display:block;" />
-        <div style="position:absolute; bottom:0; left:0; right:0; padding:10px 14px; background:linear-gradient(transparent, rgba(0,0,0,0.78)); color:#fff; font-family:sans-serif;">
-            <div id="spd-slide-title" style="font-size:14px; font-weight:700; line-height:1.2;"></div>
-            <div id="spd-slide-sub" style="font-size:11px; opacity:0.85; margin-top:2px;"></div>
+        <div style="position:absolute; bottom:0; left:0; right:0; padding:10px 14px; background:linear-gradient(transparent, rgba(9,13,22,0.88)); color:#fff; font-family:sans-serif;">
+            <div id="spd-slide-title" style="font-size:14px; font-weight:700; line-height:1.2; color:#93C5FD;"></div>
+            <div id="spd-slide-sub" style="font-size:11px; opacity:0.9; margin-top:2px; color:#F8FAFC;"></div>
         </div>
     </div>
     <script>
@@ -221,7 +418,7 @@ def render_auto_carousel(slides: list[dict]):
         }}
     </script>
     """
-    components.html(html_code, height=200)
+    components.html(html_code, height=190)
 
 
 def get_departments() -> list[str]:
@@ -235,20 +432,79 @@ def get_departments() -> list[str]:
     return ["Umum"]
 
 
+def render_member_photo_grid(members: list[dict]):
+    if not members:
+        st.info("Belum ada data anggota yang terdaftar.")
+        return
+
+    cols_per_row = 4
+    for i in range(0, len(members), cols_per_row):
+        row_items = members[i : i + cols_per_row]
+        cols = st.columns(cols_per_row)
+        for idx, m in enumerate(row_items):
+            with cols[idx]:
+                name = m.get("name") or "Anggota"
+                pos = m.get("union_position") or "Anggota"
+                dept = m.get("department") or "-"
+                photo = m.get("photo_url")
+                initial = name.strip()[0].upper() if name.strip() else "A"
+
+                if photo:
+                    avatar_html = f'<img src="{photo}" class="member-avatar" alt="{name}" />'
+                else:
+                    avatar_html = f'<div class="member-avatar-placeholder">{initial}</div>'
+
+                st.markdown(
+                    f"""
+                    <div class="member-card">
+                        {avatar_html}
+                        <div style="font-weight:700; font-size:14px; margin-bottom:2px;">{name}</div>
+                        <div class="spd-badge-blue">{pos}</div>
+                        <div style="font-size:12px; opacity:0.8; margin-top:6px;">{dept}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+
 # =====================================================
-# HEADER ATAS: LOGO + FOTO KEGIATAN OTOMATIS BERGANTI
+# TOP BAR: PILIHAN TEMA HITAM / PUTIH + HEADER
 # =====================================================
-h1, h2, h3 = st.columns([1.2, 2.2, 2.6], vertical_alignment="center")
+st.markdown('<div class="spd-top-accent"></div>', unsafe_allow_html=True)
+
+t_col1, t_col2 = st.columns([4, 1.4], vertical_alignment="center")
+with t_col2:
+    chosen_theme = st.selectbox(
+        "Tema Tampilan",
+        ["Putih (Terang)", "Hitam (Gelap)"],
+        index=0 if st.session_state.theme_mode == "Putih (Terang)" else 1,
+        label_visibility="collapsed",
+        key="theme_selector",
+    )
+    if chosen_theme != st.session_state.theme_mode:
+        st.session_state.theme_mode = chosen_theme
+        cookies.set("spd_theme", chosen_theme, max_age=60 * 60 * 24 * 30)
+        st.rerun()
+
+h1, h2, h3 = st.columns([1.1, 2.3, 2.6], vertical_alignment="center")
 
 with h1:
     try:
-        st.image("Logo.jpg", width=150)
+        st.image("Logo.jpg", width=135)
     except Exception:
-        st.warning("Logo.jpg belum ada.")
+        st.info("Logo.jpg")
 
 with h2:
-    st.markdown("### Portal Serikat SPD")
-    st.caption("Serikat Pekerja Dankos Farma Jakarta")
+    st.markdown(
+        """
+        <div class="spd-hero-card">
+            <div style="font-size:22px; font-weight:800; letter-spacing:-0.3px;">Portal Serikat SPD</div>
+            <div style="font-size:13px; opacity:0.85; margin-top:2px;">Serikat Pekerja Dankos Farma Jakarta</div>
+            <span class="spd-badge-blue">Solidaritas • Transparansi • Kesejahteraan</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 with h3:
     render_auto_carousel(fetch_activity_slides())
@@ -259,112 +515,121 @@ st.divider()
 # HALAMAN LOGIN & SIGN UP (PENGAJUAN PENDING)
 # =====================================================
 if not st.session_state.logged_in:
-    tab_login, tab_signup = st.tabs(["🔐 Sign In", "📝 Sign Up (Pengajuan Pending)"])
+    col_pad_l, col_auth, col_pad_r = st.columns([1, 2.2, 1])
+    with col_auth:
+        tab_login, tab_signup = st.tabs(["🔐 Sign In", "📝 Sign Up (Pengajuan Pending)"])
 
-    with tab_login:
-        st.subheader("Login Anggota / Pengurus")
-        with st.form("signin_form"):
-            login_email = st.text_input("Email", key="si_email").strip()
-            login_password = st.text_input("Password", type="password", key="si_pass")
-            masuk_btn = st.form_submit_button("Masuk")
+        with tab_login:
+            st.subheader("Masuk ke Portal")
+            with st.form("signin_form"):
+                login_email = st.text_input("Email", key="si_email").strip()
+                login_password = st.text_input("Password", type="password", key="si_pass")
+                masuk_btn = st.form_submit_button("Masuk", use_container_width=True)
 
-        if masuk_btn:
-            if not login_email or not login_password:
-                st.error("Email dan password wajib diisi.")
-            else:
-                try:
-                    result = supabase.auth.sign_in_with_password({
-                        "email": login_email,
-                        "password": login_password,
-                    })
-                    st.session_state.logged_in = True
-                    st.session_state.user_email = result.user.email or ""
-                    st.session_state.user_id = str(result.user.id)
-                    if result.session:
-                        st.session_state.access_token = result.session.access_token
-                        st.session_state.refresh_token = result.session.refresh_token
-
-                    role_val = get_user_role(st.session_state.user_id, st.session_state.user_email)
-                    st.session_state.user_role = role_val
-
+            if masuk_btn:
+                if not login_email or not login_password:
+                    st.error("Email dan password wajib diisi.")
+                else:
                     try:
-                        supabase.table("users").update({
-                            "last_login": datetime.now(timezone.utc).isoformat()
-                        }).eq("email", st.session_state.user_email).execute()
-                    except Exception:
-                        pass
+                        result = supabase.auth.sign_in_with_password({
+                            "email": login_email,
+                            "password": login_password,
+                        })
+                        st.session_state.logged_in = True
+                        st.session_state.user_email = result.user.email or ""
+                        st.session_state.user_id = str(result.user.id)
+                        if result.session:
+                            st.session_state.access_token = result.session.access_token
+                            st.session_state.refresh_token = result.session.refresh_token
+                            cookies.set(
+                                "spd_refresh_token",
+                                result.session.refresh_token,
+                                max_age=60 * 60 * 24 * 7,
+                            )
 
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Login gagal: {e}")
+                        role_val = get_user_role(st.session_state.user_id, st.session_state.user_email)
+                        st.session_state.user_role = role_val
 
-    with tab_signup:
-        st.subheader("Pendaftaran Anggota (Status Awal: PENDING)")
-        st.caption(f"Pengajuan `union_position` akan berstatus **PENDING** dan dikirim notifikasinya ke admin (`{ADMIN_EMAIL}`).")
-        departments_list = get_departments()
+                        try:
+                            supabase.table("users").update({
+                                "last_login": datetime.now(timezone.utc).isoformat()
+                            }).eq("email", st.session_state.user_email).execute()
+                        except Exception:
+                            pass
 
-        with st.form("signup_form"):
-            su_nama = st.text_input("Nama Lengkap", key="su_nama").strip()
-            su_nik = st.text_input("NIK", key="su_nik").strip()
-            su_gender = st.selectbox("Jenis Kelamin", ["Laki-laki", "Perempuan"], key="su_gender")
-            su_dept = st.selectbox("Departemen", departments_list, key="su_dept")
-            su_union_pos = st.selectbox("Pilihan union_position", UNION_POSITIONS, key="su_union_pos")
-            su_phone = st.text_input("Nomor HP", key="su_phone").strip()
-            su_alamat = st.text_area("Alamat Rumah", key="su_alamat").strip()
-            su_email = st.text_input("Email", key="su_email").strip()
-            su_password = st.text_input("Password", type="password", key="su_pass")
-            su_confirm = st.text_input("Konfirmasi Password", type="password", key="su_conf")
-            daftar_btn = st.form_submit_button("Daftar & Ajukan (PENDING)")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Login gagal: {e}")
 
-        if daftar_btn:
-            if not su_nama or not su_nik or not su_email:
-                st.error("Nama Lengkap, NIK, dan Email wajib diisi.")
-            elif len(su_password) < 8:
-                st.error("Password minimal 8 karakter.")
-            elif su_password != su_confirm:
-                st.error("Konfirmasi password tidak sama.")
-            else:
-                try:
-                    auth_res = supabase.auth.sign_up({
-                        "email": su_email,
-                        "password": su_password,
-                    })
-                    new_uid = str(auth_res.user.id) if auth_res and auth_res.user else None
+        with tab_signup:
+            st.subheader("Pendaftaran Anggota (Status Awal: PENDING)")
+            st.caption(
+                f"Pengajuan `union_position` akan berstatus **PENDING** dan notifikasinya dikirim ke `{ADMIN_EMAIL}`."
+            )
+            departments_list = get_departments()
 
-                    member_payload = {
-                        "auth_user_id": new_uid,
-                        "email": su_email,
-                        "name": su_nama,
-                        "nik": su_nik,
-                        "gender": su_gender,
-                        "department": su_dept,
-                        "union_position": su_union_pos,
-                        "phone": su_phone,
-                        "alamat_rumah": su_alamat,
-                        "status": "PENDING",
-                        "profile_completed": True,
-                        "profile_verified": False,
-                        "registration_date": str(date.today()),
-                    }
-                    supabase.table("members").upsert(member_payload, on_conflict="nik").execute()
+            with st.form("signup_form"):
+                su_nama = st.text_input("Nama Lengkap", key="su_nama").strip()
+                su_nik = st.text_input("NIK", key="su_nik").strip()
+                su_gender = st.selectbox("Jenis Kelamin", ["Laki-laki", "Perempuan"], key="su_gender")
+                su_dept = st.selectbox("Departemen", departments_list, key="su_dept")
+                su_union_pos = st.selectbox("Pilihan union_position", UNION_POSITIONS, key="su_union_pos")
+                su_phone = st.text_input("Nomor HP", key="su_phone").strip()
+                su_alamat = st.text_area("Alamat Rumah", key="su_alamat").strip()
+                su_email = st.text_input("Email", key="su_email").strip()
+                su_password = st.text_input("Password", type="password", key="su_pass")
+                su_confirm = st.text_input("Konfirmasi Password", type="password", key="su_conf")
+                daftar_btn = st.form_submit_button("Daftar & Ajukan (PENDING)", use_container_width=True)
 
+            if daftar_btn:
+                if not su_nama or not su_nik or not su_email:
+                    st.error("Nama Lengkap, NIK, dan Email wajib diisi.")
+                elif len(su_password) < 8:
+                    st.error("Password minimal 8 karakter.")
+                elif su_password != su_confirm:
+                    st.error("Konfirmasi password tidak sama.")
+                else:
                     try:
-                        supabase.table("users").upsert({
+                        auth_res = supabase.auth.sign_up({
                             "email": su_email,
-                            "role": "anggota",
-                            "is_active": True,
-                        }, on_conflict="email").execute()
-                    except Exception:
-                        pass
+                            "password": su_password,
+                        })
+                        new_uid = str(auth_res.user.id) if auth_res and auth_res.user else None
 
-                    ok_mail, info_mail = send_pending_signup_email(member_payload)
-                    st.success("Pendaftaran berhasil disimpan dengan status **PENDING**.")
-                    if ok_mail:
-                        st.info(info_mail)
-                    else:
-                        st.warning(info_mail)
-                except Exception as e:
-                    st.error(f"Registrasi gagal: {e}")
+                        member_payload = {
+                            "auth_user_id": new_uid,
+                            "email": su_email,
+                            "name": su_nama,
+                            "nik": su_nik,
+                            "gender": su_gender,
+                            "department": su_dept,
+                            "union_position": su_union_pos,
+                            "phone": su_phone,
+                            "alamat_rumah": su_alamat,
+                            "status": "PENDING",
+                            "profile_completed": True,
+                            "profile_verified": False,
+                            "registration_date": str(date.today()),
+                        }
+                        supabase.table("members").upsert(member_payload, on_conflict="nik").execute()
+
+                        try:
+                            supabase.table("users").upsert({
+                                "email": su_email,
+                                "role": "anggota",
+                                "is_active": True,
+                            }, on_conflict="email").execute()
+                        except Exception:
+                            pass
+
+                        ok_mail, info_mail = send_pending_signup_email(member_payload)
+                        st.success("Pendaftaran berhasil disimpan dengan status **PENDING**.")
+                        if ok_mail:
+                            st.info(info_mail)
+                        else:
+                            st.warning(info_mail)
+                    except Exception as e:
+                        st.error(f"Registrasi gagal: {e}")
 
     st.stop()
 
@@ -384,14 +649,18 @@ is_pengurus = (
 )
 
 # =====================================================
-# SIDEBAR KIRI (BISA DI-HIDE / UNHIDE / ENLARGE)
+# SIDEBAR KIRI: PROFIL RINGKAS + NAVIGASI
 # =====================================================
 with st.sidebar:
-    st.markdown("### Navigasi Menu")
-    st.caption(f"Akun: **{st.session_state.user_email}**")
-    st.caption(f"Role (`users.role`): **`{current_role}`**")
-    st.caption(f"Posisi (`union_position`): **`{current_union_pos}`**")
+    st.markdown("### Profil Pengguna")
+    if current_member and current_member.get("photo_url"):
+        st.image(current_member["photo_url"], width=90)
+    st.markdown(f"**{(current_member.get('name') if current_member else None) or st.session_state.user_email}**")
+    st.caption(f"Email: {st.session_state.user_email}")
+    st.caption(f"Role: **`{current_role}`** | Posisi: **`{current_union_pos}`**")
 
+    st.divider()
+    st.markdown("### Navigasi Menu")
     menu_pilihan = st.radio(
         "Pilih Menu",
         [
@@ -411,8 +680,10 @@ with st.sidebar:
             supabase.auth.sign_out()
         except Exception:
             pass
+        cookies.remove("spd_refresh_token")
         for k, v in defaults.items():
-            st.session_state[k] = v
+            if k != "theme_mode":
+                st.session_state[k] = v
         st.rerun()
 
 # Ambil data members sekali
@@ -426,7 +697,7 @@ except Exception as e:
 df_members = pd.DataFrame(members_data) if members_data else pd.DataFrame()
 
 # =====================================================
-# 1. DASHBOARD (BISA DILIHAT SEMUA ANGGOTA)
+# 1. DASHBOARD + GALERI FOTO ANGGOTA
 # =====================================================
 if menu_pilihan == "1. Dashboard":
     st.header("1. Dashboard")
@@ -444,37 +715,38 @@ if menu_pilihan == "1. Dashboard":
     if not df_members.empty and "gender" in df_members.columns:
         gender_df = df_members["gender"].fillna("Tidak Diketahui").value_counts().reset_index()
         gender_df.columns = ["Gender", "Jumlah"]
-        st.bar_chart(gender_df.set_index("Gender"))
+        st.bar_chart(gender_df.set_index("Gender"), color="#2563EB")
     else:
         st.info("Belum ada data gender anggota untuk ditampilkan dalam grafik.")
 
     st.divider()
-    st.subheader("Struktur Kepengurusan (union_position != 'Anggota' & Verified)")
-
+    st.subheader("Struktur Kepengurusan Terverifikasi")
     struktur_verified = [
         m for m in members_data
         if str(m.get("union_position") or "Anggota").strip().lower() != "anggota"
         and bool(m.get("profile_verified")) is True
     ]
-
     if not struktur_verified:
         st.info("Belum ada pengurus terverifikasi (`profile_verified = true` & `union_position != 'Anggota'`).")
     else:
-        cols = st.columns(3)
-        for idx, person in enumerate(struktur_verified):
-            with cols[idx % 3]:
-                with st.container(border=True):
-                    if person.get("photo_url"):
-                        st.image(person["photo_url"], use_container_width=True)
-                    else:
-                        st.caption("*(Belum ada foto di `member-photos`)*")
-                    st.markdown(f"**{person.get('name') or '-'}**")
-                    st.caption(f"Posisi: **`{person.get('union_position')}`**")
-                    if person.get("department"):
-                        st.caption(f"Departemen: {person.get('department')}")
+        render_member_photo_grid(struktur_verified)
+
+    st.divider()
+    st.subheader("Daftar Foto Seluruh Anggota")
+    filter_dept = st.selectbox(
+        "Filter Departemen",
+        ["Semua Departemen"] + sorted(list({m.get("department") for m in members_data if m.get("department")})),
+        key="dash_filter_dept",
+    )
+    filtered_members = (
+        members_data
+        if filter_dept == "Semua Departemen"
+        else [m for m in members_data if m.get("department") == filter_dept]
+    )
+    render_member_photo_grid(filtered_members)
 
 # =====================================================
-# 2. KELUHAN / SARAN (BISA DIAKSES SEMUA ANGGOTA)
+# 2. KELUHAN / SARAN
 # =====================================================
 elif menu_pilihan == "2. Keluhan / Saran":
     st.header("2. Keluhan / Saran")
@@ -535,7 +807,7 @@ elif menu_pilihan == "3. Atur Role & Posisi":
 
     st.divider()
     if not is_privileged:
-        st.warning("Perubahan `users.role`, `union_position`, dan verifikasi `profile_verified` hanya dapat dilakukan oleh akun dengan `users.role` selain `anggota` (seperti `admin` / `pengurus`).")
+        st.warning("Perubahan `users.role`, `union_position`, dan verifikasi `profile_verified` hanya dapat dilakukan oleh akun dengan `users.role` selain `anggota`.")
         st.stop()
 
     if not members_data:
@@ -612,7 +884,7 @@ elif menu_pilihan == "4. Keuangan":
     st.header("4. Keuangan")
 
     if not is_pengurus:
-        st.warning("Akses ditolak. Dashboard **Keuangan** hanya dapat diakses oleh pengurus (selain `Anggota`, seperti Ketua, Wakil Ketua, Sekretaris, Bendahara, atau Pengurus).")
+        st.warning("Akses ditolak. Dashboard **Keuangan** hanya dapat diakses oleh pengurus.")
         st.stop()
 
     trx_rows = []
