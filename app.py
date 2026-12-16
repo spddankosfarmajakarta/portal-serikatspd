@@ -92,7 +92,17 @@ if st.session_state.logged_in:
         nik = st.text_input("NIK").strip()
         gender = st.selectbox("Jenis Kelamin", ["Laki-laki", "Perempuan"])
         department = st.selectbox("Departemen", departments)
-        join_date = st.date_input("Tanggal Bergabung")
+        join_date = st.date_input(
+            "Tanggal Bergabung",
+            min_value=date(1980, 1, 1),
+            max_value=date.today()
+        )
+        phone = st.text_input("Nomor HP").strip()
+        alamat = st.text_area("Alamat Rumah").strip()
+        foto = st.file_uploader(
+            "Foto Profil (JPG/PNG)",
+            type=["jpg", "jpeg", "png"]
+        )
         phone = st.text_input("Nomor HP").strip()
         alamat = st.text_area("Alamat Rumah").strip()
 
