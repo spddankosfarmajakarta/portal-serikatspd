@@ -1,48 +1,114 @@
 import streamlit as st
+import streamlit.components.v1 as components
 from supabase import create_client
-from datetime import date
+from datetime import date, datetime, timezone
+import pandas as pd
+import smtplib
+from email.message import EmailMessage
 import uuid
+import json
 
 # =====================================================
-# CONFIG
+# KONFIGURASI HALAMAN & SUPABASE
 # =====================================================
-SUPABASE_URL = st.secrets["SUPABASE_URL"]
-SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
-
-supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-
 st.set_page_config(
     page_title="Portal Serikat SPD",
     page_icon="🏢",
-    layout="centered"
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
+
+SUPABASE_URL = st.secrets["SUPABASE_URL"]
+SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
+ADMIN_EMAIL = st.secrets.get("ADMIN_EMAIL", "spddankosfarma@gmail.com")
+
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+UNION_POSITIONS = [
+    "Anggota",
+    "Ketua",
+    "Wakil Ketua",
+    "Sekretaris",
+    "Bendahara",
+    "Pengurus",
+    "Bidang Advokasi",
+    "Bidang Hubungan Industrial",
+]
+
+USER_ROLES = ["anggota", "pengurus", "bendahara", "sekretaris", "admin"]
 
 # =====================================================
 # SESSION STATE & RESTORE AUTH
 # =====================================================
-for key, default in {
+defaults = {
     "logged_in": False,
     "user_email": "",
     "user_id": "",
     "access_token": "",
     "refresh_token": "",
-}.items():
-    if key not in st.session_state:
-        st.session_state[key] = default
+    "user_role": "anggota",
+    "union_position": "Anggota",
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
 if st.session_state.logged_in and st.session_state.access_token and st.session_state.refresh_token:
     try:
         supabase.auth.set_session(
             st.session_state.access_token,
-            st.session_state.refresh_token
+            st.session_state.refresh_token,
         )
     except Exception:
         st.session_state.logged_in = False
 
+
 # =====================================================
-# HELPER STORAGE UPLOAD
+# FUNGSI BANTUAN: EMAIL ADMIN, STORAGE, PROFIL & ROLE
 # =====================================================
-def upload_file_to_bucket(bucket_name: str, folder: str, uploaded_file) -> str | None:
+def send_pending_signup_email(applicant: dict) -> tuple[bool, str]:
+    smtp_host = st.secrets.get("SMTP_HOST", "")
+    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
+    smtp_user = st.secrets.get("SMTP_USER", "")
+    smtp_password = st.secrets.get("SMTP_PASSWORD", "")
+
+    subject = f"[Portal Serikat SPD] Pengajuan Posisi PENDING - {applicant.get('name', '-')}"
+    body = (
+        "Halo Admin Serikat Pekerja Dankos Farma,\n\n"
+        "Terdapat pendaftaran / pengajuan posisi baru dengan status PENDING:\n"
+        f"- Nama Lengkap   : {applicant.get('name', '-')}\n"
+        f"- NIK            : {applicant.get('nik', '-')}\n"
+        f"- Email          : {applicant.get('email', '-')}\n"
+        f"- Departemen     : {applicant.get('department', '-')}\n"
+        f"- Jenis Kelamin  : {applicant.get('gender', '-')}\n"
+        f"- union_position : {applicant.get('union_position', 'Anggota')}\n"
+        f"- Status         : PENDING (profile_verified = false)\n\n"
+        "Silakan login ke Portal Serikat SPD pada menu '3. Atur Role & Posisi' untuk meninjau dan memverifikasi.\n"
+    )
+
+    if not smtp_host or not smtp_user or not smtp_password:
+        return False, (
+            f"Konfigurasi SMTP belum diisi di secrets. Notifikasi pengajuan untuk **{ADMIN_EMAIL}** "
+            f"sudah dicatat pada data `PENDING`."
+        )
+
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = smtp_user
+        msg["To"] = ADMIN_EMAIL
+        msg.set_content(body)
+
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+        return True, f"Notifikasi pengajuan PENDING telah dikirim ke email admin ({ADMIN_EMAIL})."
+    except Exception as e:
+        return False, f"Data PENDING tersimpan, namun pengiriman email ke {ADMIN_EMAIL} gagal: {e}"
+
+
+def upload_file(bucket_name: str, folder: str, uploaded_file) -> str | None:
     if uploaded_file is None:
         return None
     ext = uploaded_file.name.split(".")[-1].lower()
@@ -52,207 +118,154 @@ def upload_file_to_bucket(bucket_name: str, folder: str, uploaded_file) -> str |
         path=file_path,
         file_options={
             "content-type": uploaded_file.type or "application/octet-stream",
-            "upsert": "false"
-        }
+            "upsert": "false",
+        },
     )
+    if bucket_name == "receipts-image":
+        signed = supabase.storage.from_(bucket_name).create_signed_url(file_path, 60 * 60 * 24 * 7)
+        return signed.get("signedURL") or signed.get("signed_url") or file_path
     return supabase.storage.from_(bucket_name).get_public_url(file_path)
 
-# =====================================================
-# HEADER
-# =====================================================
-try:
-    st.image("Logo.jpg", width=250)
-except Exception:
-    st.warning("File Logo.jpg belum ditemukan di root repository.")
 
-st.title("Portal Serikat SPD")
-st.caption("Serikat Pekerja Dankos Farma Jakarta")
-st.divider()
-
-# =====================================================
-# HALAMAN SETELAH LOGIN
-# =====================================================
-if st.session_state.logged_in:
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        st.success(f"Selamat datang, {st.session_state.user_email}")
-    with col2:
-        if st.button("Logout", use_container_width=True, key="btn_logout"):
-            try:
-                supabase.auth.sign_out()
-            except Exception:
-                pass
-            for key in ["logged_in", "user_email", "user_id", "access_token", "refresh_token"]:
-                st.session_state[key] = False if key == "logged_in" else ""
-            st.rerun()
-
-    st.divider()
-    st.subheader("Lengkapi Biodata Anggota")
-
-    # Cek biodata eksisting milik user agar photo_url lama tidak hilang jika tidak upload ulang
-    existing_member = None
+def get_user_role(user_id: str, email: str) -> str:
+    if (email or "").strip().lower() == ADMIN_EMAIL.strip().lower():
+        return "admin"
     try:
-        res_member = (
-            supabase.table("members")
-            .select("photo_url, nik, name, phone, alamat_rumah")
-            .eq("auth_user_id", st.session_state.user_id)
-            .limit(1)
-            .execute()
-        )
-        if res_member.data:
-            existing_member = res_member.data[0]
-            if existing_member.get("photo_url"):
-                st.image(existing_member["photo_url"], caption="Foto Profil Saat Ini", width=150)
+        res = supabase.table("users").select("role").eq("email", email).limit(1).execute()
+        if res.data and res.data[0].get("role"):
+            return str(res.data[0]["role"]).strip().lower()
+    except Exception:
+        pass
+    return "anggota"
+
+
+def get_current_member(user_id: str, email: str) -> dict | None:
+    try:
+        res = supabase.table("members").select("*").eq("auth_user_id", user_id).limit(1).execute()
+        if res.data:
+            return res.data[0]
+        res_e = supabase.table("members").select("*").eq("email", email).limit(1).execute()
+        if res_e.data:
+            return res_e.data[0]
+    except Exception:
+        pass
+    return None
+
+
+def fetch_activity_slides() -> list[dict]:
+    slides = []
+    try:
+        res = supabase.table("activities").select("*").order("created_at", desc=True).limit(8).execute()
+        for row in (res.data or []):
+            img_url = row.get("cover_image_url") or row.get("image_url") or row.get("photo_url")
+            if img_url:
+                slides.append({
+                    "title": row.get("title") or row.get("name") or "Kegiatan Serikat",
+                    "subtitle": str(row.get("activity_date") or row.get("event_date") or ""),
+                    "url": img_url,
+                })
     except Exception:
         pass
 
-    # Ambil daftar departemen aktif
-    departments = []
-    try:
-        dept_response = (
-            supabase.table("departments")
-            .select("department_name")
-            .order("department_name")
-            .execute()
-        )
-        departments = [
-            row["department_name"]
-            for row in (dept_response.data or [])
-            if row.get("department_name")
-        ]
-    except Exception as e:
-        st.error(f"Gagal mengambil daftar departemen: {e}")
-
-    if not departments:
-        departments = ["Belum Ada Department"]
-
-    with st.form("biodata_form"):
-        nama = st.text_input(
-            "Nama Lengkap",
-            value=existing_member.get("name", "") if existing_member else "",
-            key="bio_nama"
-        ).strip()
-
-        nik = st.text_input(
-            "NIK",
-            value=existing_member.get("nik", "") if existing_member else "",
-            key="bio_nik"
-        ).strip()
-
-        gender = st.selectbox(
-            "Jenis Kelamin",
-            ["Laki-laki", "Perempuan"],
-            key="bio_gender"
-        )
-
-        department = st.selectbox(
-            "Departemen",
-            departments,
-            key="bio_department"
-        )
-
-        join_date = st.date_input(
-            "Tanggal Bergabung",
-            min_value=date(1980, 1, 1),
-            max_value=date.today(),
-            key="bio_join_date"
-        )
-
-        phone = st.text_input(
-            "Nomor HP",
-            value=existing_member.get("phone", "") if existing_member else "",
-            key="bio_phone"
-        ).strip()
-
-        alamat = st.text_area(
-            "Alamat Rumah",
-            value=existing_member.get("alamat_rumah", "") if existing_member else "",
-            key="bio_alamat"
-        ).strip()
-
-        foto = st.file_uploader(
-            "Foto Profil (JPG/PNG)",
-            type=["jpg", "jpeg", "png"],
-            key="bio_foto"
-        )
-
-        submitted = st.form_submit_button("Simpan Biodata")
-
-    if submitted:
-        if not nama or not nik or not phone or not alamat:
-            st.error("Nama Lengkap, NIK, Nomor HP, dan Alamat Rumah wajib diisi.")
-        elif department == "Belum Ada Department":
-            st.error("Daftar departemen belum tersedia. Hubungi pengurus/admin.")
-        else:
-            try:
-                photo_url = existing_member.get("photo_url") if existing_member else None
-                if foto is not None:
-                    photo_url = upload_file_to_bucket(
-                        bucket_name="member-photos",
-                        folder=st.session_state.user_id,
-                        uploaded_file=foto
-                    )
-
-                payload = {
-                    "auth_user_id": st.session_state.user_id,
-                    "email": st.session_state.user_email,
-                    "name": nama,
-                    "nik": nik,
-                    "gender": gender,
-                    "department": department,
-                    "join_date": str(join_date),
-                    "phone": phone,
-                    "alamat_rumah": alamat,
-                    "photo_url": photo_url,
-                    "status": "PENDING",
-                    "profile_completed": True,
-                    "profile_verified": False,
-                    "registration_date": str(date.today()),
-                }
-
-                # Upsert berdasarkan 'nik' agar tidak gagal jika data NIK sudah ada
-                supabase.table("members").upsert(payload, on_conflict="nik").execute()
-                st.success("Biodata dan foto berhasil disimpan.")
-                st.rerun()
-            except Exception as e:
-                st.error(f"Gagal menyimpan biodata: {e}")
-
-# =====================================================
-# LOGIN DAN REGISTER
-# =====================================================
-else:
-    tab1, tab2 = st.tabs(["📝 Sign Up", "🔐 Sign In"])
-
-    with tab1:
-        st.subheader("Pendaftaran Anggota")
-        with st.form("signup_form"):
-            signup_email = st.text_input("Email", key="signup_email").strip()
-            signup_password = st.text_input("Password", type="password", key="signup_password")
-            signup_confirm = st.text_input("Konfirmasi Password", type="password", key="signup_confirm")
-            daftar_btn = st.form_submit_button("Daftar")
-
-        if daftar_btn:
-            if not signup_email:
-                st.error("Email wajib diisi")
-            elif len(signup_password) < 8:
-                st.error("Password minimal 8 karakter")
-            elif signup_password != signup_confirm:
-                st.error("Konfirmasi password tidak sama")
-            else:
-                try:
-                    supabase.auth.sign_up({
-                        "email": signup_email,
-                        "password": signup_password,
+    if not slides:
+        try:
+            files = supabase.storage.from_("activity-images").list()
+            for f in (files or []):
+                fname = f.get("name")
+                if fname and not fname.startswith("."):
+                    slides.append({
+                        "title": "Dokumentasi Kegiatan",
+                        "subtitle": fname,
+                        "url": supabase.storage.from_("activity-images").get_public_url(fname),
                     })
-                    st.success("Registrasi berhasil. Silakan cek email verifikasi.")
-                except Exception as e:
-                    st.error(f"Registrasi gagal: {e}")
+        except Exception:
+            pass
+    return slides
 
-    with tab2:
-        st.subheader("Login Anggota")
+
+def render_auto_carousel(slides: list[dict]):
+    if not slides:
+        st.info("Belum ada foto hasil kegiatan pada `activities` atau bucket `activity-images`.")
+        return
+
+    slides_json = json.dumps(slides)
+    html_code = f"""
+    <div style="position:relative; width:100%; height:185px; border-radius:12px; overflow:hidden; border:1px solid #e2e8f0; background:#0f172a;">
+        <img id="spd-slide-img" src="" alt="Kegiatan" style="width:100%; height:100%; object-fit:cover; display:block;" />
+        <div style="position:absolute; bottom:0; left:0; right:0; padding:10px 14px; background:linear-gradient(transparent, rgba(0,0,0,0.78)); color:#fff; font-family:sans-serif;">
+            <div id="spd-slide-title" style="font-size:14px; font-weight:700; line-height:1.2;"></div>
+            <div id="spd-slide-sub" style="font-size:11px; opacity:0.85; margin-top:2px;"></div>
+        </div>
+    </div>
+    <script>
+        const slides = {slides_json};
+        let idx = 0;
+        const imgEl = document.getElementById("spd-slide-img");
+        const titleEl = document.getElementById("spd-slide-title");
+        const subEl = document.getElementById("spd-slide-sub");
+
+        function showSlide(i) {{
+            if (!slides || slides.length === 0) return;
+            const item = slides[i % slides.length];
+            imgEl.src = item.url;
+            titleEl.textContent = item.title || "Kegiatan";
+            subEl.textContent = item.subtitle || "";
+        }}
+
+        showSlide(0);
+        if (slides.length > 1) {{
+            setInterval(() => {{
+                idx = (idx + 1) % slides.length;
+                showSlide(idx);
+            }}, 3500);
+        }}
+    </script>
+    """
+    components.html(html_code, height=200)
+
+
+def get_departments() -> list[str]:
+    try:
+        res = supabase.table("departments").select("department_name").order("department_name").execute()
+        depts = [r["department_name"] for r in (res.data or []) if r.get("department_name")]
+        if depts:
+            return depts
+    except Exception:
+        pass
+    return ["Umum"]
+
+
+# =====================================================
+# HEADER ATAS: LOGO + FOTO KEGIATAN OTOMATIS BERGANTI
+# =====================================================
+h1, h2, h3 = st.columns([1.2, 2.2, 2.6], vertical_alignment="center")
+
+with h1:
+    try:
+        st.image("Logo.jpg", width=150)
+    except Exception:
+        st.warning("Logo.jpg belum ada.")
+
+with h2:
+    st.markdown("### Portal Serikat SPD")
+    st.caption("Serikat Pekerja Dankos Farma Jakarta")
+
+with h3:
+    render_auto_carousel(fetch_activity_slides())
+
+st.divider()
+
+# =====================================================
+# HALAMAN LOGIN & SIGN UP (PENGAJUAN PENDING)
+# =====================================================
+if not st.session_state.logged_in:
+    tab_login, tab_signup = st.tabs(["🔐 Sign In", "📝 Sign Up (Pengajuan Pending)"])
+
+    with tab_login:
+        st.subheader("Login Anggota / Pengurus")
         with st.form("signin_form"):
-            login_email = st.text_input("Email", key="login_email").strip()
-            login_password = st.text_input("Password", type="password", key="login_password")
+            login_email = st.text_input("Email", key="si_email").strip()
+            login_password = st.text_input("Password", type="password", key="si_pass")
             masuk_btn = st.form_submit_button("Masuk")
 
         if masuk_btn:
@@ -270,6 +283,537 @@ else:
                     if result.session:
                         st.session_state.access_token = result.session.access_token
                         st.session_state.refresh_token = result.session.refresh_token
+
+                    role_val = get_user_role(st.session_state.user_id, st.session_state.user_email)
+                    st.session_state.user_role = role_val
+
+                    try:
+                        supabase.table("users").update({
+                            "last_login": datetime.now(timezone.utc).isoformat()
+                        }).eq("email", st.session_state.user_email).execute()
+                    except Exception:
+                        pass
+
                     st.rerun()
                 except Exception as e:
                     st.error(f"Login gagal: {e}")
+
+    with tab_signup:
+        st.subheader("Pendaftaran Anggota (Status Awal: PENDING)")
+        st.caption(f"Pengajuan `union_position` akan berstatus **PENDING** dan dikirim notifikasinya ke admin (`{ADMIN_EMAIL}`).")
+        departments_list = get_departments()
+
+        with st.form("signup_form"):
+            su_nama = st.text_input("Nama Lengkap", key="su_nama").strip()
+            su_nik = st.text_input("NIK", key="su_nik").strip()
+            su_gender = st.selectbox("Jenis Kelamin", ["Laki-laki", "Perempuan"], key="su_gender")
+            su_dept = st.selectbox("Departemen", departments_list, key="su_dept")
+            su_union_pos = st.selectbox("Pilihan union_position", UNION_POSITIONS, key="su_union_pos")
+            su_phone = st.text_input("Nomor HP", key="su_phone").strip()
+            su_alamat = st.text_area("Alamat Rumah", key="su_alamat").strip()
+            su_email = st.text_input("Email", key="su_email").strip()
+            su_password = st.text_input("Password", type="password", key="su_pass")
+            su_confirm = st.text_input("Konfirmasi Password", type="password", key="su_conf")
+            daftar_btn = st.form_submit_button("Daftar & Ajukan (PENDING)")
+
+        if daftar_btn:
+            if not su_nama or not su_nik or not su_email:
+                st.error("Nama Lengkap, NIK, dan Email wajib diisi.")
+            elif len(su_password) < 8:
+                st.error("Password minimal 8 karakter.")
+            elif su_password != su_confirm:
+                st.error("Konfirmasi password tidak sama.")
+            else:
+                try:
+                    auth_res = supabase.auth.sign_up({
+                        "email": su_email,
+                        "password": su_password,
+                    })
+                    new_uid = str(auth_res.user.id) if auth_res and auth_res.user else None
+
+                    member_payload = {
+                        "auth_user_id": new_uid,
+                        "email": su_email,
+                        "name": su_nama,
+                        "nik": su_nik,
+                        "gender": su_gender,
+                        "department": su_dept,
+                        "union_position": su_union_pos,
+                        "phone": su_phone,
+                        "alamat_rumah": su_alamat,
+                        "status": "PENDING",
+                        "profile_completed": True,
+                        "profile_verified": False,
+                        "registration_date": str(date.today()),
+                    }
+                    supabase.table("members").upsert(member_payload, on_conflict="nik").execute()
+
+                    try:
+                        supabase.table("users").upsert({
+                            "email": su_email,
+                            "role": "anggota",
+                            "is_active": True,
+                        }, on_conflict="email").execute()
+                    except Exception:
+                        pass
+
+                    ok_mail, info_mail = send_pending_signup_email(member_payload)
+                    st.success("Pendaftaran berhasil disimpan dengan status **PENDING**.")
+                    if ok_mail:
+                        st.info(info_mail)
+                    else:
+                        st.warning(info_mail)
+                except Exception as e:
+                    st.error(f"Registrasi gagal: {e}")
+
+    st.stop()
+
+# =====================================================
+# AMBIL PROFIL & ROLE TERKINI SETELAH LOGIN
+# =====================================================
+current_role = get_user_role(st.session_state.user_id, st.session_state.user_email)
+st.session_state.user_role = current_role
+
+current_member = get_current_member(st.session_state.user_id, st.session_state.user_email)
+current_union_pos = (current_member.get("union_position") if current_member else None) or "Anggota"
+st.session_state.union_position = current_union_pos
+
+is_pengurus = (
+    current_role != "anggota"
+    or str(current_union_pos).strip().lower() != "anggota"
+)
+
+# =====================================================
+# SIDEBAR KIRI (BISA DI-HIDE / UNHIDE / ENLARGE)
+# =====================================================
+with st.sidebar:
+    st.markdown("### Navigasi Menu")
+    st.caption(f"Akun: **{st.session_state.user_email}**")
+    st.caption(f"Role (`users.role`): **`{current_role}`**")
+    st.caption(f"Posisi (`union_position`): **`{current_union_pos}`**")
+
+    menu_pilihan = st.radio(
+        "Pilih Menu",
+        [
+            "1. Dashboard",
+            "2. Keluhan / Saran",
+            "3. Atur Role & Posisi",
+            "4. Keuangan",
+            "5. Data Anggota & Ubah Info",
+            "6. Ubah Profil Sendiri",
+        ],
+        key="sidebar_menu",
+    )
+
+    st.divider()
+    if st.button("Logout", use_container_width=True, key="btn_logout_sidebar"):
+        try:
+            supabase.auth.sign_out()
+        except Exception:
+            pass
+        for k, v in defaults.items():
+            st.session_state[k] = v
+        st.rerun()
+
+# Ambil data members sekali
+members_data = []
+try:
+    m_res = supabase.table("members").select("*").order("name").execute()
+    members_data = m_res.data or []
+except Exception as e:
+    st.error(f"Gagal mengambil data `members`: {e}")
+
+df_members = pd.DataFrame(members_data) if members_data else pd.DataFrame()
+
+# =====================================================
+# 1. DASHBOARD (BISA DILIHAT SEMUA ANGGOTA)
+# =====================================================
+if menu_pilihan == "1. Dashboard":
+    st.header("1. Dashboard")
+
+    total_m = len(df_members)
+    laki_m = int((df_members["gender"] == "Laki-laki").sum()) if not df_members.empty and "gender" in df_members.columns else 0
+    perempuan_m = int((df_members["gender"] == "Perempuan").sum()) if not df_members.empty and "gender" in df_members.columns else 0
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total Anggota", total_m)
+    c2.metric("Laki-laki", laki_m)
+    c3.metric("Perempuan", perempuan_m)
+
+    st.subheader("Grafik Jumlah Anggota Berdasarkan Gender")
+    if not df_members.empty and "gender" in df_members.columns:
+        gender_df = df_members["gender"].fillna("Tidak Diketahui").value_counts().reset_index()
+        gender_df.columns = ["Gender", "Jumlah"]
+        st.bar_chart(gender_df.set_index("Gender"))
+    else:
+        st.info("Belum ada data gender anggota untuk ditampilkan dalam grafik.")
+
+    st.divider()
+    st.subheader("Struktur Kepengurusan (union_position != 'Anggota' & Verified)")
+
+    struktur_verified = [
+        m for m in members_data
+        if str(m.get("union_position") or "Anggota").strip().lower() != "anggota"
+        and bool(m.get("profile_verified")) is True
+    ]
+
+    if not struktur_verified:
+        st.info("Belum ada pengurus terverifikasi (`profile_verified = true` & `union_position != 'Anggota'`).")
+    else:
+        cols = st.columns(3)
+        for idx, person in enumerate(struktur_verified):
+            with cols[idx % 3]:
+                with st.container(border=True):
+                    if person.get("photo_url"):
+                        st.image(person["photo_url"], use_container_width=True)
+                    else:
+                        st.caption("*(Belum ada foto di `member-photos`)*")
+                    st.markdown(f"**{person.get('name') or '-'}**")
+                    st.caption(f"Posisi: **`{person.get('union_position')}`**")
+                    if person.get("department"):
+                        st.caption(f"Departemen: {person.get('department')}")
+
+# =====================================================
+# 2. KELUHAN / SARAN (BISA DIAKSES SEMUA ANGGOTA)
+# =====================================================
+elif menu_pilihan == "2. Keluhan / Saran":
+    st.header("2. Keluhan / Saran")
+
+    with st.form("form_keluhan"):
+        kategori = st.selectbox("Kategori", ["Keluhan", "Saran", "Aspirasi"])
+        judul = st.text_input("Judul").strip()
+        isi = st.text_area("Isi Keluhan / Saran").strip()
+        kirim_btn = st.form_submit_button("Kirim")
+
+    if kirim_btn:
+        if not judul or not isi:
+            st.error("Judul dan isi wajib diisi.")
+        else:
+            try:
+                supabase.table("complaints").insert({
+                    "auth_user_id": st.session_state.user_id,
+                    "email": st.session_state.user_email,
+                    "category": kategori,
+                    "title": judul,
+                    "description": isi,
+                    "status": "OPEN",
+                }).execute()
+                st.success("Keluhan / saran berhasil dikirim.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Gagal mengirim keluhan/saran: {e}")
+
+    st.divider()
+    st.subheader("Riwayat Keluhan / Saran")
+    try:
+        comp_res = supabase.table("complaints").select("*").order("created_at", desc=True).execute()
+        if comp_res.data:
+            st.dataframe(pd.DataFrame(comp_res.data), use_container_width=True)
+        else:
+            st.info("Belum ada keluhan/saran tercatat.")
+    except Exception as e:
+        st.error(f"Gagal memuat data `complaints`: {e}")
+
+# =====================================================
+# 3. ATUR ROLE & POSISI
+# =====================================================
+elif menu_pilihan == "3. Atur Role & Posisi":
+    st.header("3. Atur Role & Posisi (Verifikasi PENDING)")
+
+    is_privileged = current_role != "anggota"
+
+    pending_rows = [
+        m for m in members_data
+        if str(m.get("status") or "").upper() == "PENDING" or bool(m.get("profile_verified")) is False
+    ]
+
+    st.subheader("Daftar Pengajuan / Belum Terverifikasi")
+    if pending_rows:
+        st.dataframe(pd.DataFrame(pending_rows), use_container_width=True)
+    else:
+        st.info("Tidak ada pengajuan berstatus `PENDING`.")
+
+    st.divider()
+    if not is_privileged:
+        st.warning("Perubahan `users.role`, `union_position`, dan verifikasi `profile_verified` hanya dapat dilakukan oleh akun dengan `users.role` selain `anggota` (seperti `admin` / `pengurus`).")
+        st.stop()
+
+    if not members_data:
+        st.info("Belum ada data anggota.")
+    else:
+        opsi_m = {
+            f"{m.get('name') or 'Tanpa Nama'} | {m.get('email') or '-'} | Posisi: {m.get('union_position') or 'Anggota'} | Status: {m.get('status') or '-'}": m
+            for m in members_data
+        }
+
+        with st.form("form_atur_posisi_role"):
+            dipilih = st.selectbox("Pilih Anggota", list(opsi_m.keys()))
+            target_m = opsi_m[dipilih]
+
+            curr_up = target_m.get("union_position") or "Anggota"
+            up_idx = UNION_POSITIONS.index(curr_up) if curr_up in UNION_POSITIONS else 0
+            new_up = st.selectbox("union_position", UNION_POSITIONS, index=up_idx)
+
+            curr_u_role = "anggota"
+            if target_m.get("email"):
+                try:
+                    u_chk = supabase.table("users").select("role").eq("email", target_m["email"]).limit(1).execute()
+                    if u_chk.data and u_chk.data[0].get("role"):
+                        curr_u_role = str(u_chk.data[0]["role"]).strip().lower()
+                except Exception:
+                    pass
+
+            r_idx = USER_ROLES.index(curr_u_role) if curr_u_role in USER_ROLES else 0
+            new_role = st.selectbox("Role Akses (`users.role`)", USER_ROLES, index=r_idx)
+
+            new_status = st.selectbox(
+                "Status (`members.status`)",
+                ["ACTIVE", "PENDING", "INACTIVE"],
+                index=0 if str(target_m.get("status") or "").upper() != "PENDING" else 1,
+            )
+            new_verified = st.checkbox(
+                "Verified (`profile_verified = true`)",
+                value=bool(target_m.get("profile_verified")),
+            )
+
+            simpan_btn = st.form_submit_button("Simpan Role & Posisi")
+
+        if simpan_btn:
+            try:
+                q_m = supabase.table("members").update({
+                    "union_position": new_up,
+                    "status": new_status,
+                    "profile_verified": new_verified,
+                })
+                if target_m.get("id") is not None:
+                    q_m = q_m.eq("id", target_m["id"])
+                elif target_m.get("nik"):
+                    q_m = q_m.eq("nik", target_m["nik"])
+                else:
+                    q_m = q_m.eq("email", target_m["email"])
+                q_m.execute()
+
+                if target_m.get("email"):
+                    supabase.table("users").upsert({
+                        "email": target_m["email"],
+                        "role": new_role,
+                        "is_active": new_status != "INACTIVE",
+                    }, on_conflict="email").execute()
+
+                st.success(f"Data **{target_m.get('name')}** diperbarui: `union_position = {new_up}`, `role = {new_role}`, `Verified = {new_verified}`.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Gagal memperbarui role/posisi: {e}")
+
+# =====================================================
+# 4. KEUANGAN (HANYA UNTUK PENGURUS / BUKAN ANGGOTA)
+# =====================================================
+elif menu_pilihan == "4. Keuangan":
+    st.header("4. Keuangan")
+
+    if not is_pengurus:
+        st.warning("Akses ditolak. Dashboard **Keuangan** hanya dapat diakses oleh pengurus (selain `Anggota`, seperti Ketua, Wakil Ketua, Sekretaris, Bendahara, atau Pengurus).")
+        st.stop()
+
+    trx_rows = []
+    try:
+        t_res = supabase.table("finance_transactions").select("*").order("transaction_date", desc=True).execute()
+        trx_rows = t_res.data or []
+    except Exception as e:
+        st.error(f"Gagal memuat `finance_transactions`: {e}")
+
+    df_trx = pd.DataFrame(trx_rows) if trx_rows else pd.DataFrame()
+
+    total_masuk = 0.0
+    total_keluar = 0.0
+    if not df_trx.empty and "type" in df_trx.columns and "amount" in df_trx.columns:
+        df_trx["amount_num"] = pd.to_numeric(df_trx["amount"], errors="coerce").fillna(0.0)
+        total_masuk = float(df_trx[df_trx["type"].str.lower().isin(["pemasukan", "income", "masuk"])]["amount_num"].sum())
+        total_keluar = float(df_trx[df_trx["type"].str.lower().isin(["pengeluaran", "expense", "keluar"])]["amount_num"].sum())
+
+    saldo = total_masuk - total_keluar
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Total Pemasukan", f"Rp {total_masuk:,.0f}")
+    m2.metric("Total Pengeluaran", f"Rp {total_keluar:,.0f}")
+    m3.metric("Saldo Kas", f"Rp {saldo:,.0f}")
+
+    st.divider()
+    st.subheader("Form Input Transaksi Keuangan")
+
+    with st.form("form_keuangan"):
+        jenis_trx = st.selectbox("Jenis Transaksi", ["Pengeluaran", "Pemasukan"])
+        tgl_trx = st.date_input("Tanggal Transaksi", value=date.today())
+        nominal_trx = st.number_input("Nominal (Rp)", min_value=0.0, step=1000.0)
+        kategori_trx = st.text_input("Kategori").strip()
+        ket_trx = st.text_area("Keterangan").strip()
+        bukti_trx = st.file_uploader("Bukti Struk / Nota (`receipts-image`)", type=["jpg", "jpeg", "png", "pdf"])
+        simpan_trx = st.form_submit_button("Simpan Transaksi")
+
+    if simpan_trx:
+        if nominal_trx <= 0 or not kategori_trx:
+            st.error("Nominal harus lebih dari 0 dan kategori wajib diisi.")
+        else:
+            try:
+                receipt_url = None
+                if bukti_trx is not None:
+                    receipt_url = upload_file("receipts-image", st.session_state.user_id, bukti_trx)
+
+                supabase.table("finance_transactions").insert({
+                    "auth_user_id": st.session_state.user_id,
+                    "created_by_email": st.session_state.user_email,
+                    "type": jenis_trx,
+                    "transaction_date": str(tgl_trx),
+                    "amount": nominal_trx,
+                    "category": kategori_trx,
+                    "description": ket_trx,
+                    "receipt_url": receipt_url,
+                }).execute()
+                st.success("Transaksi keuangan berhasil disimpan.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Gagal menyimpan transaksi: {e}")
+
+    st.divider()
+    st.subheader("Riwayat Transaksi Keuangan")
+    if not df_trx.empty:
+        st.dataframe(df_trx, use_container_width=True)
+    else:
+        st.info("Belum ada transaksi keuangan.")
+
+# =====================================================
+# 5. DATA ANGGOTA & UBAH INFO
+# =====================================================
+elif menu_pilihan == "5. Data Anggota & Ubah Info":
+    st.header("5. Data Anggota & Ubah Info")
+
+    if not members_data:
+        st.info("Belum ada data di tabel `members`.")
+    else:
+        st.dataframe(df_members, use_container_width=True)
+
+        st.divider()
+        st.subheader("Ubah Informasi Anggota")
+
+        opsi_edit = {
+            f"{m.get('name') or 'Tanpa Nama'} ({m.get('nik') or '-'})": m
+            for m in members_data
+        }
+        pilih_label = st.selectbox("Pilih Anggota", list(opsi_edit.keys()), key="edit_m_select")
+        target = opsi_edit[pilih_label]
+        depts = get_departments()
+        if target.get("department") and target["department"] not in depts:
+            depts.append(target["department"])
+
+        with st.form("form_edit_anggota"):
+            e_nama = st.text_input("Nama Lengkap", value=target.get("name") or "").strip()
+            e_nik = st.text_input("NIK", value=target.get("nik") or "").strip()
+            e_gender = st.selectbox(
+                "Jenis Kelamin",
+                ["Laki-laki", "Perempuan"],
+                index=0 if (target.get("gender") or "Laki-laki") == "Laki-laki" else 1,
+            )
+            e_dept = st.selectbox(
+                "Departemen",
+                depts,
+                index=depts.index(target["department"]) if target.get("department") in depts else 0,
+            )
+            e_phone = st.text_input("Nomor HP", value=target.get("phone") or "").strip()
+            e_alamat = st.text_area("Alamat Rumah", value=target.get("alamat_rumah") or "").strip()
+            e_foto = st.file_uploader("Update Foto Profil (`member-photos`)", type=["jpg", "jpeg", "png"])
+            simpan_edit = st.form_submit_button("Simpan Perubahan Anggota")
+
+        if simpan_edit:
+            if not e_nama or not e_nik:
+                st.error("Nama Lengkap dan NIK wajib diisi.")
+            else:
+                try:
+                    photo_url = target.get("photo_url")
+                    if e_foto is not None:
+                        folder_key = str(target.get("auth_user_id") or st.session_state.user_id)
+                        photo_url = upload_file("member-photos", folder_key, e_foto)
+
+                    q = supabase.table("members").update({
+                        "name": e_nama,
+                        "nik": e_nik,
+                        "gender": e_gender,
+                        "department": e_dept,
+                        "phone": e_phone,
+                        "alamat_rumah": e_alamat,
+                        "photo_url": photo_url,
+                        "profile_completed": True,
+                    })
+                    if target.get("id") is not None:
+                        q = q.eq("id", target["id"])
+                    else:
+                        q = q.eq("nik", target["nik"])
+                    q.execute()
+                    st.success("Data anggota berhasil diperbarui.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Gagal memperbarui data anggota: {e}")
+
+# =====================================================
+# 6. UBAH PROFIL SENDIRI
+# =====================================================
+elif menu_pilihan == "6. Ubah Profil Sendiri":
+    st.header("6. Ubah Profil Sendiri")
+
+    prof = current_member or {}
+    if prof.get("photo_url"):
+        st.image(prof["photo_url"], caption="Foto Profil Saat Ini", width=160)
+
+    depts = get_departments()
+    if prof.get("department") and prof["department"] not in depts:
+        depts.append(prof["department"])
+
+    with st.form("form_profil_sendiri"):
+        p_nama = st.text_input("Nama Lengkap", value=prof.get("name") or "").strip()
+        p_nik = st.text_input("NIK", value=prof.get("nik") or "").strip()
+        p_gender = st.selectbox(
+            "Jenis Kelamin",
+            ["Laki-laki", "Perempuan"],
+            index=0 if (prof.get("gender") or "Laki-laki") == "Laki-laki" else 1,
+        )
+        p_dept = st.selectbox(
+            "Departemen",
+            depts,
+            index=depts.index(prof["department"]) if prof.get("department") in depts else 0,
+        )
+        p_phone = st.text_input("Nomor HP", value=prof.get("phone") or "").strip()
+        p_alamat = st.text_area("Alamat Rumah", value=prof.get("alamat_rumah") or "").strip()
+        p_foto = st.file_uploader("Ganti Foto Profil (`member-photos`)", type=["jpg", "jpeg", "png"])
+        simpan_prof = st.form_submit_button("Simpan Profil Saya")
+
+    if simpan_prof:
+        if not p_nama or not p_nik:
+            st.error("Nama Lengkap dan NIK wajib diisi.")
+        else:
+            try:
+                photo_url = prof.get("photo_url")
+                if p_foto is not None:
+                    photo_url = upload_file("member-photos", st.session_state.user_id, p_foto)
+
+                payload = {
+                    "auth_user_id": st.session_state.user_id,
+                    "email": st.session_state.user_email,
+                    "name": p_nama,
+                    "nik": p_nik,
+                    "gender": p_gender,
+                    "department": p_dept,
+                    "phone": p_phone,
+                    "alamat_rumah": p_alamat,
+                    "photo_url": photo_url,
+                    "profile_completed": True,
+                }
+                if not prof:
+                    payload["union_position"] = "Anggota"
+                    payload["status"] = "PENDING"
+                    payload["profile_verified"] = False
+                    payload["registration_date"] = str(date.today())
+
+                supabase.table("members").upsert(payload, on_conflict="nik").execute()
+                st.success("Profil Anda berhasil diperbarui.")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Gagal memperbarui profil: {e}")
