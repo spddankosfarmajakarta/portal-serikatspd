@@ -4,6 +4,7 @@ from supabase import create_client
 from streamlit_cookies_controller import CookieController
 from datetime import date, datetime, timezone
 import pandas as pd
+import altair as alt
 import smtplib
 from email.message import EmailMessage
 import uuid
@@ -57,12 +58,10 @@ for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
-# Baca tema tersimpan dari cookie jika ada
 saved_theme = cookies.get("spd_theme")
 if saved_theme in ["Putih (Terang)", "Hitam (Gelap)"]:
     st.session_state.theme_mode = saved_theme
 
-# Pulihkan sesi login dari cookie saat halaman di-refresh
 if not st.session_state.logged_in:
     saved_rt = cookies.get("spd_refresh_token")
     if saved_rt:
@@ -74,7 +73,11 @@ if not st.session_state.logged_in:
                 st.session_state.user_id = str(refreshed.user.id)
                 st.session_state.access_token = refreshed.session.access_token
                 st.session_state.refresh_token = refreshed.session.refresh_token
-                cookies.set("spd_refresh_token", refreshed.session.refresh_token, max_age=60 * 60 * 24 * 7)
+                cookies.set(
+                    "spd_refresh_token",
+                    refreshed.session.refresh_token,
+                    max_age=60 * 60 * 24 * 7,
+                )
         except Exception:
             cookies.remove("spd_refresh_token")
 elif st.session_state.access_token and st.session_state.refresh_token:
@@ -88,7 +91,7 @@ elif st.session_state.access_token and st.session_state.refresh_token:
 
 
 # =====================================================
-# TEMA MODIS (HITAM / PUTIH) + ORNAMEN BIRU
+# TEMA MODIS (HITAM / PUTIH) + ORNAMEN BIRU + KONTRAS TAJAM
 # =====================================================
 def apply_custom_theme(mode: str):
     is_dark = mode == "Hitam (Gelap)"
@@ -97,28 +100,31 @@ def apply_custom_theme(mode: str):
         bg_surface = "#111827"
         bg_sidebar = "#0D1322"
         text_primary = "#F8FAFC"
-        text_muted = "#94A3B8"
-        border_color = "#1E293B"
+        text_muted = "#CBD5E1"
+        border_color = "#334155"
         blue_primary = "#3B82F6"
         blue_secondary = "#1D4ED8"
-        blue_glow = "rgba(59, 130, 246, 0.18)"
+        blue_soft_bg = "rgba(59, 130, 246, 0.18)"
+        blue_badge_text = "#93C5FD"
         input_bg = "#162033"
+        hover_bg = "#1E3A8A"
     else:
         bg_main = "#F8FAFC"
         bg_surface = "#FFFFFF"
         bg_sidebar = "#F1F5F9"
         text_primary = "#0F172A"
-        text_muted = "#475569"
-        border_color = "#E2E8F0"
+        text_muted = "#334155"
+        border_color = "#CBD5E1"
         blue_primary = "#2563EB"
         blue_secondary = "#1E40AF"
-        blue_glow = "rgba(37, 99, 235, 0.10)"
+        blue_soft_bg = "rgba(37, 99, 235, 0.12)"
+        blue_badge_text = "#1D4ED8"
         input_bg = "#FFFFFF"
+        hover_bg = "#DBEAFE"
 
     st.markdown(
         f"""
         <style>
-        /* Latar utama & teks */
         .stApp {{
             background-color: {bg_main};
             color: {text_primary};
@@ -140,6 +146,28 @@ def apply_custom_theme(mode: str):
             color: {text_muted} !important;
         }}
 
+        /* Inline code / role & posisi badge kontras tinggi */
+        code {{
+            background-color: {blue_soft_bg} !important;
+            color: {blue_badge_text} !important;
+            border: 1px solid {blue_primary};
+            border-radius: 6px;
+            padding: 2px 6px;
+            font-weight: 700;
+        }}
+
+        /* Kotak alert / info / warning kontras */
+        [data-testid="stAlert"] {{
+            background-color: {bg_surface} !important;
+            color: {text_primary} !important;
+            border: 1px solid {border_color} !important;
+            border-left: 5px solid {blue_primary} !important;
+            border-radius: 10px !important;
+        }}
+        [data-testid="stAlert"] * {{
+            color: {text_primary} !important;
+        }}
+
         /* Ornamen Banner Biru Atas */
         .spd-top-accent {{
             height: 6px;
@@ -147,7 +175,7 @@ def apply_custom_theme(mode: str):
             background: linear-gradient(90deg, {blue_secondary}, {blue_primary}, #38BDF8);
             border-radius: 999px;
             margin-bottom: 14px;
-            box-shadow: 0 2px 10px {blue_glow};
+            box-shadow: 0 2px 10px {blue_soft_bg};
         }}
         .spd-hero-card {{
             background: {bg_surface};
@@ -155,15 +183,15 @@ def apply_custom_theme(mode: str):
             border-left: 5px solid {blue_primary};
             border-radius: 14px;
             padding: 16px 20px;
-            box-shadow: 0 4px 16px {blue_glow};
+            box-shadow: 0 4px 16px {blue_soft_bg};
         }}
         .spd-badge-blue {{
             display: inline-block;
-            background: {blue_glow};
-            color: {blue_primary} !important;
+            background: {blue_soft_bg};
+            color: {blue_badge_text} !important;
             border: 1px solid {blue_primary};
             font-size: 12px;
-            font-weight: 600;
+            font-weight: 700;
             padding: 3px 10px;
             border-radius: 999px;
             margin-top: 4px;
@@ -176,7 +204,7 @@ def apply_custom_theme(mode: str):
             border-top: 3px solid {blue_primary};
             border-radius: 12px;
             padding: 14px 16px;
-            box-shadow: 0 2px 10px {blue_glow};
+            box-shadow: 0 2px 10px {blue_soft_bg};
         }}
         [data-testid="stMetricValue"] {{
             color: {blue_primary} !important;
@@ -189,7 +217,7 @@ def apply_custom_theme(mode: str):
         }}
 
         /* Tombol Ornamen Biru */
-        .stButton > button, [data-testid="stFormSubmitButton"] > button {{
+        .stButton > button, [data-testid="stFormSubmitButton"] > button, [data-testid="stDownloadButton"] > button {{
             background: linear-gradient(135deg, {blue_primary}, {blue_secondary}) !important;
             color: #FFFFFF !important;
             border: none !important;
@@ -197,19 +225,43 @@ def apply_custom_theme(mode: str):
             font-weight: 600 !important;
             padding: 0.5rem 1.1rem !important;
             transition: all 0.2s ease;
-            box-shadow: 0 4px 12px {blue_glow};
+            box-shadow: 0 4px 12px {blue_soft_bg};
         }}
-        .stButton > button:hover, [data-testid="stFormSubmitButton"] > button:hover {{
-            opacity: 0.92;
-            transform: translateY(-1px);
+        .stButton > button *, [data-testid="stFormSubmitButton"] > button *, [data-testid="stDownloadButton"] > button * {{
+            color: #FFFFFF !important;
         }}
 
-        /* Input & Selectbox */
+        /* Input, Selectbox & Popover Listbox kontras */
         input, textarea, [data-baseweb="select"] > div {{
             background-color: {input_bg} !important;
             color: {text_primary} !important;
             border-color: {border_color} !important;
             border-radius: 10px !important;
+        }}
+        [data-baseweb="select"] span, [data-baseweb="select"] div {{
+            color: {text_primary} !important;
+        }}
+        [data-baseweb="popover"],
+        [data-baseweb="popover"] > div,
+        ul[role="listbox"],
+        div[role="listbox"] {{
+            background-color: {input_bg} !important;
+            color: {text_primary} !important;
+            border: 1px solid {blue_primary} !important;
+            border-radius: 10px !important;
+        }}
+        li[role="option"],
+        div[role="option"] {{
+            background-color: {input_bg} !important;
+            color: {text_primary} !important;
+        }}
+        li[role="option"]:hover,
+        div[role="option"]:hover,
+        li[role="option"][aria-selected="true"],
+        div[role="option"][aria-selected="true"] {{
+            background-color: {hover_bg} !important;
+            color: {text_primary} !important;
+            font-weight: 600 !important;
         }}
 
         /* Tabs */
@@ -227,7 +279,7 @@ def apply_custom_theme(mode: str):
             border-radius: 14px;
             padding: 12px;
             text-align: center;
-            box-shadow: 0 4px 12px {blue_glow};
+            box-shadow: 0 4px 12px {blue_soft_bg};
             margin-bottom: 12px;
         }}
         .member-avatar {{
@@ -250,6 +302,16 @@ def apply_custom_theme(mode: str):
             line-height: 88px;
             margin: 0 auto 8px auto;
             text-align: center;
+        }}
+
+        /* Baris Data Keuangan dengan Receipt di Kanan */
+        .trx-row-card {{
+            background: {bg_surface};
+            border: 1px solid {border_color};
+            border-left: 4px solid {blue_primary};
+            border-radius: 12px;
+            padding: 12px 16px;
+            margin-bottom: 10px;
         }}
         </style>
         """,
@@ -465,6 +527,11 @@ def render_member_photo_grid(members: list[dict]):
                     """,
                     unsafe_allow_html=True,
                 )
+
+
+def is_image_url(url: str) -> bool:
+    clean = (url or "").split("?")[0].lower()
+    return clean.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))
 
 
 # =====================================================
@@ -697,7 +764,7 @@ except Exception as e:
 df_members = pd.DataFrame(members_data) if members_data else pd.DataFrame()
 
 # =====================================================
-# 1. DASHBOARD + GALERI FOTO ANGGOTA
+# 1. DASHBOARD + PARETO DEPARTEMEN + GENDER + GALERI
 # =====================================================
 if menu_pilihan == "1. Dashboard":
     st.header("1. Dashboard")
@@ -711,13 +778,70 @@ if menu_pilihan == "1. Dashboard":
     c2.metric("Laki-laki", laki_m)
     c3.metric("Perempuan", perempuan_m)
 
-    st.subheader("Grafik Jumlah Anggota Berdasarkan Gender")
-    if not df_members.empty and "gender" in df_members.columns:
-        gender_df = df_members["gender"].fillna("Tidak Diketahui").value_counts().reset_index()
-        gender_df.columns = ["Gender", "Jumlah"]
-        st.bar_chart(gender_df.set_index("Gender"), color="#2563EB")
-    else:
-        st.info("Belum ada data gender anggota untuk ditampilkan dalam grafik.")
+    # Skala maksimum bersama agar sumbu X/Y sesuai jumlah maksimal dan sebanding
+    max_gender_val = max(laki_m, perempuan_m, 1)
+    dept_counts_raw = (
+        df_members["department"].fillna("Tidak Diketahui").value_counts()
+        if not df_members.empty and "department" in df_members.columns
+        else pd.Series(dtype=int)
+    )
+    max_dept_val = int(dept_counts_raw.max()) if not dept_counts_raw.empty else 1
+    shared_max_count = max(max_gender_val, max_dept_val, 1)
+
+    g_col1, g_col2 = st.columns(2)
+
+    with g_col1:
+        st.subheader("Grafik Pareto Jumlah Anggota per Departemen")
+        if not dept_counts_raw.empty:
+            pareto_df = dept_counts_raw.reset_index()
+            pareto_df.columns = ["Departemen", "Jumlah"]
+            pareto_df = pareto_df.sort_values("Jumlah", ascending=False).reset_index(drop=True)
+            pareto_df["Kumulatif"] = pareto_df["Jumlah"].cumsum()
+            total_dept = pareto_df["Jumlah"].sum()
+            pareto_df["Kumulatif_Pct"] = (pareto_df["Kumulatif"] / total_dept * 100) if total_dept > 0 else 0
+
+            bars = (
+                alt.Chart(pareto_df)
+                .mark_bar(color="#2563EB", cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                .encode(
+                    x=alt.X("Departemen:N", sort="-y", title="Departemen"),
+                    y=alt.Y("Jumlah:Q", title="Jumlah Anggota", scale=alt.Scale(domain=[0, shared_max_count])),
+                    tooltip=["Departemen", "Jumlah", alt.Tooltip("Kumulatif_Pct:Q", format=".1f", title="Kumulatif (%)")],
+                )
+            )
+            line = (
+                alt.Chart(pareto_df)
+                .mark_line(color="#F59E0B", strokeWidth=2.5, point=alt.OverlayMarkDef(color="#F59E0B", size=55))
+                .encode(
+                    x=alt.X("Departemen:N", sort="-y"),
+                    y=alt.Y("Kumulatif_Pct:Q", title="Persentase Kumulatif (%)", scale=alt.Scale(domain=[0, 100])),
+                    tooltip=["Departemen", alt.Tooltip("Kumulatif_Pct:Q", format=".1f", title="Kumulatif (%)")],
+                )
+            )
+            pareto_chart = alt.layer(bars, line).resolve_scale(y="independent").properties(height=300)
+            st.altair_chart(pareto_chart, use_container_width=True)
+        else:
+            st.info("Belum ada data departemen anggota.")
+
+    with g_col2:
+        st.subheader("Jumlah Anggota Berdasarkan Gender")
+        if not df_members.empty and "gender" in df_members.columns:
+            gender_df = df_members["gender"].fillna("Tidak Diketahui").value_counts().reset_index()
+            gender_df.columns = ["Gender", "Jumlah"]
+
+            gender_chart = (
+                alt.Chart(gender_df)
+                .mark_bar(color="#3B82F6", cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                .encode(
+                    x=alt.X("Gender:N", title="Gender"),
+                    y=alt.Y("Jumlah:Q", title="Jumlah Anggota", scale=alt.Scale(domain=[0, shared_max_count])),
+                    tooltip=["Gender", "Jumlah"],
+                )
+                .properties(height=300)
+            )
+            st.altair_chart(gender_chart, use_container_width=True)
+        else:
+            st.info("Belum ada data gender anggota.")
 
     st.divider()
     st.subheader("Struktur Kepengurusan Terverifikasi")
@@ -878,7 +1002,7 @@ elif menu_pilihan == "3. Atur Role & Posisi":
                 st.error(f"Gagal memperbarui role/posisi: {e}")
 
 # =====================================================
-# 4. KEUANGAN (HANYA UNTUK PENGURUS / BUKAN ANGGOTA)
+# 4. KEUANGAN (GRAFIK + DOWNLOAD CSV + LIST + RECEIPT KANAN)
 # =====================================================
 elif menu_pilihan == "4. Keuangan":
     st.header("4. Keuangan")
@@ -900,8 +1024,11 @@ elif menu_pilihan == "4. Keuangan":
     total_keluar = 0.0
     if not df_trx.empty and "type" in df_trx.columns and "amount" in df_trx.columns:
         df_trx["amount_num"] = pd.to_numeric(df_trx["amount"], errors="coerce").fillna(0.0)
-        total_masuk = float(df_trx[df_trx["type"].str.lower().isin(["pemasukan", "income", "masuk"])]["amount_num"].sum())
-        total_keluar = float(df_trx[df_trx["type"].str.lower().isin(["pengeluaran", "expense", "keluar"])]["amount_num"].sum())
+        df_trx["jenis_norm"] = df_trx["type"].astype(str).str.strip().str.lower().map(
+            lambda x: "Pemasukan" if x in ["pemasukan", "income", "masuk"] else "Pengeluaran"
+        )
+        total_masuk = float(df_trx[df_trx["jenis_norm"] == "Pemasukan"]["amount_num"].sum())
+        total_keluar = float(df_trx[df_trx["jenis_norm"] == "Pengeluaran"]["amount_num"].sum())
 
     saldo = total_masuk - total_keluar
 
@@ -910,6 +1037,69 @@ elif menu_pilihan == "4. Keuangan":
     m2.metric("Total Pengeluaran", f"Rp {total_keluar:,.0f}")
     m3.metric("Saldo Kas", f"Rp {saldo:,.0f}")
 
+    # Rincian Grafik Keuangan
+    st.divider()
+    st.subheader("Rincian Grafik Keuangan")
+    if not df_trx.empty and "amount_num" in df_trx.columns:
+        c_chart1, c_chart2 = st.columns(2)
+        with c_chart1:
+            summary_df = pd.DataFrame({
+                "Jenis": ["Pemasukan", "Pengeluaran"],
+                "Nominal": [total_masuk, total_keluar],
+            })
+            ch_jenis = (
+                alt.Chart(summary_df)
+                .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                .encode(
+                    x=alt.X("Jenis:N", title="Jenis Transaksi"),
+                    y=alt.Y("Nominal:Q", title="Nominal (Rp)"),
+                    color=alt.Color(
+                        "Jenis:N",
+                        scale=alt.Scale(domain=["Pemasukan", "Pengeluaran"], range=["#16A34A", "#2563EB"]),
+                    ),
+                    tooltip=["Jenis", alt.Tooltip("Nominal:Q", format=",.0f")],
+                )
+                .properties(height=270, title="Perbandingan Pemasukan vs Pengeluaran")
+            )
+            st.altair_chart(ch_jenis, use_container_width=True)
+
+        with c_chart2:
+            if "category" in df_trx.columns:
+                cat_df = (
+                    df_trx.groupby("category", as_index=False)["amount_num"]
+                    .sum()
+                    .sort_values("amount_num", ascending=False)
+                )
+                ch_cat = (
+                    alt.Chart(cat_df)
+                    .mark_bar(color="#3B82F6", cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+                    .encode(
+                        x=alt.X("category:N", sort="-y", title="Kategori"),
+                        y=alt.Y("amount_num:Q", title="Total Nominal (Rp)"),
+                        tooltip=["category", alt.Tooltip("amount_num:Q", format=",.0f")],
+                    )
+                    .properties(height=270, title="Nominal per Kategori")
+                )
+                st.altair_chart(ch_cat, use_container_width=True)
+    else:
+        st.info("Belum ada data untuk menampilkan grafik keuangan.")
+
+    # Download CSV Raw Data Keuangan
+    st.divider()
+    st.subheader("Unduh Raw Data Keuangan (CSV)")
+    if not df_trx.empty:
+        export_df = df_trx.drop(columns=["amount_num", "jenis_norm"], errors="ignore")
+        csv_bytes = export_df.to_csv(index=False).encode("utf-8-sig")
+        st.download_button(
+            label="⬇️ Download Raw Data Keuangan (CSV)",
+            data=csv_bytes,
+            file_name=f"keuangan_raw_{date.today()}.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("Belum ada raw data transaksi untuk diunduh.")
+
+    # Form Input Transaksi Keuangan
     st.divider()
     st.subheader("Form Input Transaksi Keuangan")
 
@@ -946,10 +1136,39 @@ elif menu_pilihan == "4. Keuangan":
             except Exception as e:
                 st.error(f"Gagal menyimpan transaksi: {e}")
 
+    # List Data Keuangan beserta Foto Receipt di Paling Kanan
     st.divider()
-    st.subheader("Riwayat Transaksi Keuangan")
-    if not df_trx.empty:
-        st.dataframe(df_trx, use_container_width=True)
+    st.subheader("Daftar Transaksi Keuangan & Foto Receipt")
+    if trx_rows:
+        for row in trx_rows:
+            r_col_info, r_col_receipt = st.columns([3.5, 1.3], vertical_alignment="center")
+            with r_col_info:
+                nominal_val = float(pd.to_numeric(row.get("amount"), errors="coerce") or 0.0)
+                st.markdown(
+                    f"""
+                    <div class="trx-row-card">
+                        <div style="font-weight:700; font-size:15px;">
+                            {row.get("type") or "-"} • Rp {nominal_val:,.0f}
+                        </div>
+                        <div style="font-size:13px; margin-top:2px;">
+                            <b>Tanggal:</b> {row.get("transaction_date") or "-"} | <b>Kategori:</b> {row.get("category") or "-"}
+                        </div>
+                        <div style="font-size:12px; opacity:0.85; margin-top:4px;">
+                            {row.get("description") or "-"}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with r_col_receipt:
+                r_url = row.get("receipt_url")
+                if r_url:
+                    if is_image_url(r_url):
+                        st.image(r_url, caption="Receipt", width=150)
+                    else:
+                        st.markdown(f"[📄 Lihat Receipt]({r_url})")
+                else:
+                    st.caption("Tidak ada foto receipt")
     else:
         st.info("Belum ada transaksi keuangan.")
 
