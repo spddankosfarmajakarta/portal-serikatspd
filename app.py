@@ -146,7 +146,6 @@ def apply_custom_theme(mode: str):
             color: {text_muted} !important;
         }}
 
-        /* Inline code / role & posisi badge kontras tinggi */
         code {{
             background-color: {blue_soft_bg} !important;
             color: {blue_badge_text} !important;
@@ -156,7 +155,6 @@ def apply_custom_theme(mode: str):
             font-weight: 700;
         }}
 
-        /* Kotak alert / info / warning kontras */
         [data-testid="stAlert"] {{
             background-color: {bg_surface} !important;
             color: {text_primary} !important;
@@ -168,7 +166,6 @@ def apply_custom_theme(mode: str):
             color: {text_primary} !important;
         }}
 
-        /* Ornamen Banner Biru Atas */
         .spd-top-accent {{
             height: 6px;
             width: 100%;
@@ -197,7 +194,6 @@ def apply_custom_theme(mode: str):
             margin-top: 4px;
         }}
 
-        /* Kartu Kontainer & Metric */
         [data-testid="stMetric"] {{
             background-color: {bg_surface};
             border: 1px solid {border_color};
@@ -216,7 +212,6 @@ def apply_custom_theme(mode: str):
             border-radius: 14px !important;
         }}
 
-        /* Tombol Ornamen Biru */
         .stButton > button, [data-testid="stFormSubmitButton"] > button, [data-testid="stDownloadButton"] > button {{
             background: linear-gradient(135deg, {blue_primary}, {blue_secondary}) !important;
             color: #FFFFFF !important;
@@ -231,7 +226,6 @@ def apply_custom_theme(mode: str):
             color: #FFFFFF !important;
         }}
 
-        /* Input, Selectbox & Popover Listbox kontras */
         input, textarea, [data-baseweb="select"] > div {{
             background-color: {input_bg} !important;
             color: {text_primary} !important;
@@ -264,14 +258,12 @@ def apply_custom_theme(mode: str):
             font-weight: 600 !important;
         }}
 
-        /* Tabs */
         button[data-baseweb="tab"][aria-selected="true"] {{
             color: {blue_primary} !important;
             border-bottom-color: {blue_primary} !important;
             font-weight: 700 !important;
         }}
 
-        /* Kartu Foto Anggota */
         .member-card {{
             background: {bg_surface};
             border: 1px solid {border_color};
@@ -304,7 +296,6 @@ def apply_custom_theme(mode: str):
             text-align: center;
         }}
 
-        /* Baris Data Keuangan dengan Receipt di Kanan */
         .trx-row-card {{
             background: {bg_surface};
             border: 1px solid {border_color};
@@ -643,6 +634,11 @@ if not st.session_state.logged_in:
                 su_union_pos = st.selectbox("Pilihan union_position", UNION_POSITIONS, key="su_union_pos")
                 su_phone = st.text_input("Nomor HP", key="su_phone").strip()
                 su_alamat = st.text_area("Alamat Rumah", key="su_alamat").strip()
+                su_foto = st.file_uploader(
+                    "Upload Foto Profil (`member-photos`, Opsional)",
+                    type=["jpg", "jpeg", "png"],
+                    key="su_foto",
+                )
                 su_email = st.text_input("Email", key="su_email").strip()
                 su_password = st.text_input("Password", type="password", key="su_pass")
                 su_confirm = st.text_input("Konfirmasi Password", type="password", key="su_conf")
@@ -663,6 +659,15 @@ if not st.session_state.logged_in:
                         })
                         new_uid = str(auth_res.user.id) if auth_res and auth_res.user else None
 
+                        photo_url = None
+                        photo_warn = ""
+                        if su_foto is not None:
+                            try:
+                                folder_key = new_uid or su_nik
+                                photo_url = upload_file("member-photos", folder_key, su_foto)
+                            except Exception as photo_err:
+                                photo_warn = f"Upload foto profil gagal ({photo_err}), data anggota tetap disimpan."
+
                         member_payload = {
                             "auth_user_id": new_uid,
                             "email": su_email,
@@ -673,6 +678,7 @@ if not st.session_state.logged_in:
                             "union_position": su_union_pos,
                             "phone": su_phone,
                             "alamat_rumah": su_alamat,
+                            "photo_url": photo_url,
                             "status": "PENDING",
                             "profile_completed": True,
                             "profile_verified": False,
@@ -691,6 +697,8 @@ if not st.session_state.logged_in:
 
                         ok_mail, info_mail = send_pending_signup_email(member_payload)
                         st.success("Pendaftaran berhasil disimpan dengan status **PENDING**.")
+                        if photo_warn:
+                            st.warning(photo_warn)
                         if ok_mail:
                             st.info(info_mail)
                         else:
@@ -778,7 +786,6 @@ if menu_pilihan == "1. Dashboard":
     c2.metric("Laki-laki", laki_m)
     c3.metric("Perempuan", perempuan_m)
 
-    # Skala maksimum bersama agar sumbu X/Y sesuai jumlah maksimal dan sebanding
     max_gender_val = max(laki_m, perempuan_m, 1)
     dept_counts_raw = (
         df_members["department"].fillna("Tidak Diketahui").value_counts()
@@ -1037,7 +1044,6 @@ elif menu_pilihan == "4. Keuangan":
     m2.metric("Total Pengeluaran", f"Rp {total_keluar:,.0f}")
     m3.metric("Saldo Kas", f"Rp {saldo:,.0f}")
 
-    # Rincian Grafik Keuangan
     st.divider()
     st.subheader("Rincian Grafik Keuangan")
     if not df_trx.empty and "amount_num" in df_trx.columns:
@@ -1084,7 +1090,6 @@ elif menu_pilihan == "4. Keuangan":
     else:
         st.info("Belum ada data untuk menampilkan grafik keuangan.")
 
-    # Download CSV Raw Data Keuangan
     st.divider()
     st.subheader("Unduh Raw Data Keuangan (CSV)")
     if not df_trx.empty:
@@ -1099,7 +1104,6 @@ elif menu_pilihan == "4. Keuangan":
     else:
         st.info("Belum ada raw data transaksi untuk diunduh.")
 
-    # Form Input Transaksi Keuangan
     st.divider()
     st.subheader("Form Input Transaksi Keuangan")
 
@@ -1136,7 +1140,6 @@ elif menu_pilihan == "4. Keuangan":
             except Exception as e:
                 st.error(f"Gagal menyimpan transaksi: {e}")
 
-    # List Data Keuangan beserta Foto Receipt di Paling Kanan
     st.divider()
     st.subheader("Daftar Transaksi Keuangan & Foto Receipt")
     if trx_rows:
@@ -1308,3 +1311,4 @@ elif menu_pilihan == "6. Ubah Profil Sendiri":
                 st.rerun()
             except Exception as e:
                 st.error(f"Gagal memperbarui profil: {e}")
+                
