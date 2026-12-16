@@ -1,6 +1,7 @@
 import streamlit as st
 from supabase import create_client
 from datetime import date
+import uuid
 
 # =====================================================
 # CONFIG
@@ -17,7 +18,7 @@ st.set_page_config(
 )
 
 # =====================================================
-# SESSION STATE
+# SESSION STATE & RESTORE AUTH
 # =====================================================
 for key, default in {
     "logged_in": False,
@@ -29,7 +30,6 @@ for key, default in {
     if key not in st.session_state:
         st.session_state[key] = default
 
-# Restore session ke Supabase client agar request membawa role 'authenticated'
 if st.session_state.logged_in and st.session_state.access_token and st.session_state.refresh_token:
     try:
         supabase.auth.set_session(
@@ -38,6 +38,24 @@ if st.session_state.logged_in and st.session_state.access_token and st.session_s
         )
     except Exception:
         st.session_state.logged_in = False
+
+# =====================================================
+# HELPER STORAGE UPLOAD
+# =====================================================
+def upload_file_to_bucket(bucket_name: str, folder: str, uploaded_file) -> str | None:
+    if uploaded_file is None:
+        return None
+    ext = uploaded_file.name.split(".")[-1].lower()
+    file_path = f"{folder}/{uuid.uuid4()}.{ext}"
+    supabase.storage.from_(bucket_name).upload(
+        file=uploaded_file.getvalue(),
+        path=file_path,
+        file_options={
+            "content-type": uploaded_file.type or "application/octet-stream",
+            "upsert": "false"
+        }
+    )
+    return supabase.storage.from_(bucket_name).get_public_url(file_path)
 
 # =====================================================
 # HEADER
@@ -59,7 +77,7 @@ if st.session_state.logged_in:
     with col1:
         st.success(f"Selamat datang, {st.session_state.user_email}")
     with col2:
-        if st.button("Logout", use_container_width=True):
+        if st.button("Logout", use_container_width=True, key="btn_logout"):
             try:
                 supabase.auth.sign_out()
             except Exception:
@@ -71,6 +89,23 @@ if st.session_state.logged_in:
     st.divider()
     st.subheader("Lengkapi Biodata Anggota")
 
+    # Cek biodata eksisting milik user agar photo_url lama tidak hilang jika tidak upload ulang
+    existing_member = None
+    try:
+        res_member = (
+            supabase.table("members")
+            .select("photo_url, nik, name, phone, alamat_rumah")
+            .eq("auth_user_id", st.session_state.user_id)
+            .limit(1)
+            .execute()
+        )
+        if res_member.data:
+            existing_member = res_member.data[0]
+            if existing_member.get("photo_url"):
+                st.image(existing_member["photo_url"], caption="Foto Profil Saat Ini", width=150)
+    except Exception:
+        pass
+
     # Ambil daftar departemen aktif
     departments = []
     try:
@@ -80,7 +115,11 @@ if st.session_state.logged_in:
             .order("department_name")
             .execute()
         )
-        departments = [row["department_name"] for row in (dept_response.data or []) if row.get("department_name")]
+        departments = [
+            row["department_name"]
+            for row in (dept_response.data or [])
+            if row.get("department_name")
+        ]
     except Exception as e:
         st.error(f"Gagal mengambil daftar departemen: {e}")
 
@@ -88,23 +127,54 @@ if st.session_state.logged_in:
         departments = ["Belum Ada Department"]
 
     with st.form("biodata_form"):
-        nama = st.text_input("Nama Lengkap").strip()
-        nik = st.text_input("NIK").strip()
-        gender = st.selectbox("Jenis Kelamin", ["Laki-laki", "Perempuan"])
-        department = st.selectbox("Departemen", departments)
+        nama = st.text_input(
+            "Nama Lengkap",
+            value=existing_member.get("name", "") if existing_member else "",
+            key="bio_nama"
+        ).strip()
+
+        nik = st.text_input(
+            "NIK",
+            value=existing_member.get("nik", "") if existing_member else "",
+            key="bio_nik"
+        ).strip()
+
+        gender = st.selectbox(
+            "Jenis Kelamin",
+            ["Laki-laki", "Perempuan"],
+            key="bio_gender"
+        )
+
+        department = st.selectbox(
+            "Departemen",
+            departments,
+            key="bio_department"
+        )
+
         join_date = st.date_input(
             "Tanggal Bergabung",
             min_value=date(1980, 1, 1),
-            max_value=date.today()
+            max_value=date.today(),
+            key="bio_join_date"
         )
-        phone = st.text_input("Nomor HP").strip()
-        alamat = st.text_area("Alamat Rumah").strip()
+
+        phone = st.text_input(
+            "Nomor HP",
+            value=existing_member.get("phone", "") if existing_member else "",
+            key="bio_phone"
+        ).strip()
+
+        alamat = st.text_area(
+            "Alamat Rumah",
+            value=existing_member.get("alamat_rumah", "") if existing_member else "",
+            key="bio_alamat"
+        ).strip()
+
         foto = st.file_uploader(
             "Foto Profil (JPG/PNG)",
-            type=["jpg", "jpeg", "png"]
+            type=["jpg", "jpeg", "png"],
+            key="bio_foto"
         )
-        phone = st.text_input("Nomor HP").strip()
-        alamat = st.text_area("Alamat Rumah").strip()
 
         submitted = st.form_submit_button("Simpan Biodata")
 
@@ -114,25 +184,36 @@ if st.session_state.logged_in:
         elif department == "Belum Ada Department":
             st.error("Daftar departemen belum tersedia. Hubungi pengurus/admin.")
         else:
-            payload = {
-                "auth_user_id": st.session_state.user_id,
-                "email": st.session_state.user_email,
-                "name": nama,
-                "nik": nik,
-                "gender": gender,
-                "department": department,
-                "join_date": str(join_date),
-                "phone": phone,
-                "alamat_rumah": alamat,
-                "status": "PENDING",
-                "profile_completed": True,
-                "profile_verified": False,
-                "registration_date": str(date.today()),
-            }
             try:
+                photo_url = existing_member.get("photo_url") if existing_member else None
+                if foto is not None:
+                    photo_url = upload_file_to_bucket(
+                        bucket_name="member-photos",
+                        folder=st.session_state.user_id,
+                        uploaded_file=foto
+                    )
+
+                payload = {
+                    "auth_user_id": st.session_state.user_id,
+                    "email": st.session_state.user_email,
+                    "name": nama,
+                    "nik": nik,
+                    "gender": gender,
+                    "department": department,
+                    "join_date": str(join_date),
+                    "phone": phone,
+                    "alamat_rumah": alamat,
+                    "photo_url": photo_url,
+                    "status": "PENDING",
+                    "profile_completed": True,
+                    "profile_verified": False,
+                    "registration_date": str(date.today()),
+                }
+
                 # Upsert berdasarkan 'nik' agar tidak gagal jika data NIK sudah ada
                 supabase.table("members").upsert(payload, on_conflict="nik").execute()
-                st.success("Biodata berhasil disimpan.")
+                st.success("Biodata dan foto berhasil disimpan.")
+                st.rerun()
             except Exception as e:
                 st.error(f"Gagal menyimpan biodata: {e}")
 
@@ -145,9 +226,9 @@ else:
     with tab1:
         st.subheader("Pendaftaran Anggota")
         with st.form("signup_form"):
-            signup_email = st.text_input("Email").strip()
-            signup_password = st.text_input("Password", type="password")
-            signup_confirm = st.text_input("Konfirmasi Password", type="password")
+            signup_email = st.text_input("Email", key="signup_email").strip()
+            signup_password = st.text_input("Password", type="password", key="signup_password")
+            signup_confirm = st.text_input("Konfirmasi Password", type="password", key="signup_confirm")
             daftar_btn = st.form_submit_button("Daftar")
 
         if daftar_btn:
@@ -170,8 +251,8 @@ else:
     with tab2:
         st.subheader("Login Anggota")
         with st.form("signin_form"):
-            login_email = st.text_input("Email").strip()
-            login_password = st.text_input("Password", type="password")
+            login_email = st.text_input("Email", key="login_email").strip()
+            login_password = st.text_input("Password", type="password", key="login_password")
             masuk_btn = st.form_submit_button("Masuk")
 
         if masuk_btn:
