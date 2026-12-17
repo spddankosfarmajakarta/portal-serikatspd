@@ -1315,26 +1315,45 @@ elif menu_pilihan == "6. Ubah Profil Sendiri":
     st.divider()
     st.subheader("Ganti Password")
     with st.form("form_ganti_password"):
+        pw_lama = st.text_input("Password Lama", type="password", key="pw_lama_input")
         pw_baru = st.text_input("Password Baru", type="password", key="pw_baru_input")
         pw_konf = st.text_input("Konfirmasi Password Baru", type="password", key="pw_konf_input")
         btn_pw = st.form_submit_button("Perbarui Password")
 
     if btn_pw:
-        if len(pw_baru) < 8:
+        if not pw_lama:
+            st.error("Password lama wajib diisi.")
+        elif len(pw_baru) < 8:
             st.error("Password baru minimal 8 karakter.")
         elif pw_baru != pw_konf:
             st.error("Konfirmasi password baru tidak sama.")
+        elif pw_baru == pw_lama:
+            st.error("Password baru harus berbeda dari password lama.")
         else:
             try:
-                upd_res = supabase.auth.update_user({"password": pw_baru})
-                if getattr(upd_res, "session", None) and upd_res.session:
-                    st.session_state.access_token = upd_res.session.access_token
-                    st.session_state.refresh_token = upd_res.session.refresh_token
-                    cookies.set(
-                        "spd_refresh_token",
-                        upd_res.session.refresh_token,
-                        max_age=60 * 60 * 24 * 7,
+                # 1. Verifikasi password lama dengan login ulang ringan
+                verify_res = supabase.auth.sign_in_with_password({
+                    "email": st.session_state.user_email,
+                    "password": pw_lama,
+                })
+                if not verify_res or not verify_res.session:
+                    st.error("Password lama tidak valid.")
+                else:
+                    # 2. Pastikan sesi aktif memakai token hasil verifikasi lalu update password
+                    supabase.auth.set_session(
+                        verify_res.session.access_token,
+                        verify_res.session.refresh_token,
                     )
-                st.success("Password berhasil diperbarui.")
+                    upd_res = supabase.auth.update_user({"password": pw_baru})
+                    active_session = getattr(upd_res, "session", None) or verify_res.session
+                    if active_session:
+                        st.session_state.access_token = active_session.access_token
+                        st.session_state.refresh_token = active_session.refresh_token
+                        cookies.set(
+                            "spd_refresh_token",
+                            active_session.refresh_token,
+                            max_age=60 * 60 * 24 * 7,
+                        )
+                    st.success("Password berhasil diperbarui.")
             except Exception as e:
-                st.error(f"Gagal memperbarui password: {e}")
+                st.error(f"Gagal memperbarui password (cek kembali password lama): {e}")
