@@ -745,8 +745,9 @@ with st.sidebar:
             "4. Keuangan",
             "5. Data Anggota & Ubah Info",
             "6. Ubah Profil Sendiri",
+            "7. Update Kegiatan"
         ],
-        key="sidebar_menu",
+        key="sidebar_menu v2",
     )
 
     st.divider()
