@@ -1357,3 +1357,180 @@ elif menu_pilihan == "6. Ubah Profil Sendiri":
                     st.success("Password berhasil diperbarui.")
             except Exception as e:
                 st.error(f"Gagal memperbarui password (cek kembali password lama): {e}")
+
+
+# =====================================================
+# 7. UPDATE KEGIATAN (SLIDER + TERLAKSANA + MENDATANG + RSVP)
+# =====================================================
+elif menu_pilihan == "7. Update Kegiatan":
+    st.header("7. Update Kegiatan")
+
+    activities_rows = []
+    try:
+        act_res = supabase.table("activities").select("*").order("event_date", desc=True).execute()
+        activities_rows = act_res.data or []
+    except Exception:
+        try:
+            act_res = supabase.table("activities").select("*").order("created_at", desc=True).execute()
+            activities_rows = act_res.data or []
+        except Exception as e:
+            st.error(f"Gagal memuat data `activities`: {e}")
+
+    # 1. Foto kegiatan yang otomatis berganti
+    st.subheader("Galeri Foto Kegiatan (Otomatis Berganti)")
+    render_auto_carousel(fetch_activity_slides())
+
+    st.divider()
+
+    # Pisahkan kegiatan terlaksana dan mendatang berdasarkan tanggal / status
+    today_str = str(date.today())
+    terlaksana_list = []
+    mendatang_list = []
+
+    for a in activities_rows:
+        ev_date = str(a.get("event_date") or a.get("activity_date") or "")
+        st_val = str(a.get("status") or "").strip().lower()
+        if st_val in ["terlaksana", "selesai", "completed", "done"] or (ev_date and ev_date < today_str):
+            terlaksana_list.append(a)
+        else:
+            mendatang_list.append(a)
+
+    col_done, col_up = st.columns(2)
+
+    with col_done:
+        st.subheader(f"Kegiatan Terlaksana ({len(terlaksana_list)})")
+        if terlaksana_list:
+            for item in terlaksana_list:
+                with st.container(border=True):
+                    st.markdown(f"**{item.get('title') or item.get('name') or 'Kegiatan'}**")
+                    st.caption(
+                        f"Tanggal: {item.get('event_date') or item.get('activity_date') or '-'} | "
+                        f"Kategori: {item.get('category') or 'Umum'} | "
+                        f"Lokasi: {item.get('location') or '-'}"
+                    )
+                    if item.get("description"):
+                        st.write(item["description"])
+                    if item.get("cover_image_url"):
+                        st.image(item["cover_image_url"], width=220)
+        else:
+            st.info("Belum ada kegiatan terlaksana tercatat.")
+
+    with col_up:
+        st.subheader(f"Kegiatan Mendatang ({len(mendatang_list)})")
+        if mendatang_list:
+            for item in mendatang_list:
+                with st.container(border=True):
+                    st.markdown(f"**{item.get('title') or item.get('name') or 'Agenda Baru'}**")
+                    st.caption(
+                        f"Tanggal: {item.get('event_date') or item.get('activity_date') or '-'} | "
+                        f"Kategori: {item.get('category') or 'Gathering / Meeting'} | "
+                        f"Lokasi: {item.get('location') or '-'}"
+                    )
+                    if item.get("description"):
+                        st.write(item["description"])
+                    if item.get("cover_image_url"):
+                        st.image(item["cover_image_url"], width=220)
+        else:
+            st.info("Belum ada kegiatan mendatang.")
+
+    st.divider()
+
+    # 2. List input keikutsertaan (RSVP) untuk gathering / meeting / acara mendatang
+    st.subheader("Keikutsertaan Gathering / Meeting / Acara Mendatang")
+    if mendatang_list:
+        opsi_kegiatan = {
+            f"{a.get('title') or a.get('name') or 'Kegiatan'} ({a.get('event_date') or a.get('activity_date') or '-'})": a
+            for a in mendatang_list
+        }
+        pilih_keg_label = st.selectbox("Pilih Acara / Gathering / Meeting", list(opsi_kegiatan.keys()), key="rsvp_keg_select")
+        keg_terpilih = opsi_kegiatan[pilih_keg_label]
+        keg_id = keg_terpilih.get("id")
+
+        default_nama = (current_member.get("name") if current_member else None) or st.session_state.user_email
+        default_dept = (current_member.get("department") if current_member else None) or ""
+
+        with st.form("form_rsvp_kegiatan"):
+            r_nama = st.text_input("Nama Peserta", value=default_nama).strip()
+            r_dept = st.text_input("Departemen", value=default_dept).strip()
+            r_status = st.selectbox("Konfirmasi Keikutsertaan", ["Ikut", "Mungkin", "Tidak Ikut"])
+            r_catatan = st.text_input("Catatan (opsional, misal: hadir online / alokasi konsumsi)").strip()
+            btn_rsvp = st.form_submit_button("Simpan Keikutsertaan")
+
+        if btn_rsvp:
+            if not r_nama:
+                st.error("Nama peserta wajib diisi.")
+            else:
+                try:
+                    supabase.table("activity_rsvps").upsert(
+                        {
+                            "activity_id": keg_id,
+                            "auth_user_id": st.session_state.user_id,
+                            "member_email": st.session_state.user_email,
+                            "member_name": r_nama,
+                            "department": r_dept,
+                            "attendance_status": r_status,
+                            "notes": r_catatan,
+                        },
+                        on_conflict="activity_id,member_email",
+                    ).execute()
+                    st.success("Keikutsertaan Anda berhasil dicatat.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Gagal menyimpan keikutsertaan: {e}")
+
+        # Tampilkan daftar peserta yang sudah mendaftar untuk acara terpilih
+        st.markdown("**Daftar Peserta Terdaftar pada Acara Ini:**")
+        try:
+            rsvp_res = (
+                supabase.table("activity_rsvps")
+                .select("member_name, department, attendance_status, notes, created_at")
+                .eq("activity_id", keg_id)
+                .order("created_at", desc=False)
+                .execute()
+            )
+            if rsvp_res.data:
+                st.dataframe(pd.DataFrame(rsvp_res.data), use_container_width=True)
+            else:
+                st.caption("Belum ada peserta yang mengisi daftar keikutsertaan.")
+        except Exception as e:
+            st.error(f"Gagal memuat daftar peserta: {e}")
+    else:
+        st.info("Belum ada kegiatan mendatang yang dibuka untuk pendaftaran keikutsertaan.")
+
+    # 3. Form tambah / update kegiatan (khusus pengurus / admin)
+    if is_pengurus:
+        st.divider()
+        st.subheader("Tambah Kegiatan / Agenda Baru (Pengurus)")
+        with st.form("form_tambah_kegiatan"):
+            k_judul = st.text_input("Judul Kegiatan / Gathering / Meeting").strip()
+            k_kat = st.selectbox("Jenis Acara", ["Gathering", "Meeting", "Rapat Pengurus", "Sosial / Olahraga", "Lainnya"])
+            k_tgl = st.date_input("Tanggal Kegiatan", value=date.today())
+            k_lokasi = st.text_input("Lokasi / Link Meeting").strip()
+            k_status = st.selectbox("Status Kegiatan", ["Mendatang", "Terlaksana"])
+            k_desk = st.text_area("Deskripsi Kegiatan").strip()
+            k_foto = st.file_uploader("Upload Foto Kegiatan (`activity-images`)", type=["jpg", "jpeg", "png"])
+            btn_simpan_keg = st.form_submit_button("Simpan Kegiatan")
+
+        if btn_simpan_keg:
+            if not k_judul:
+                st.error("Judul kegiatan wajib diisi.")
+            else:
+                try:
+                    img_url = None
+                    if k_foto is not None:
+                        img_url = upload_file("activity-images", "events", k_foto)
+
+                    supabase.table("activities").insert({
+                        "title": k_judul,
+                        "category": k_kat,
+                        "event_date": str(k_tgl),
+                        "location": k_lokasi,
+                        "status": k_status,
+                        "description": k_desk,
+                        "cover_image_url": img_url,
+                        "created_by_email": st.session_state.user_email,
+                    }).execute()
+                    st.success("Kegiatan berhasil ditambahkan.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Gagal menambahkan kegiatan: {e}")
