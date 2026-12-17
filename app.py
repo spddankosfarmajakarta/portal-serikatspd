@@ -1182,6 +1182,12 @@ elif menu_pilihan == "4. Keuangan":
 elif menu_pilihan == "5. Data Anggota & Ubah Info":
     st.header("5. Data Anggota & Ubah Info")
 
+    # Cek hak akses edit: Admin, Ketua, Wakil Ketua, Sekretaris
+    can_edit_members = (
+        str(current_role).strip().lower() in ["admin", "sekretaris"]
+        or str(current_union_pos).strip().lower() in ["ketua", "wakil ketua", "sekretaris"]
+    )
+
     if not members_data:
         st.info("Belum ada data di tabel `members`.")
     else:
@@ -1190,63 +1196,69 @@ elif menu_pilihan == "5. Data Anggota & Ubah Info":
         st.divider()
         st.subheader("Ubah Informasi Anggota")
 
-        opsi_edit = {
-            f"{m.get('name') or 'Tanpa Nama'} ({m.get('nik') or '-'})": m
-            for m in members_data
-        }
-        pilih_label = st.selectbox("Pilih Anggota", list(opsi_edit.keys()), key="edit_m_select")
-        target = opsi_edit[pilih_label]
-        depts = get_departments()
-        if target.get("department") and target["department"] not in depts:
-            depts.append(target["department"])
-
-        with st.form("form_edit_anggota"):
-            e_nama = st.text_input("Nama Lengkap", value=target.get("name") or "").strip()
-            e_nik = st.text_input("NIK", value=target.get("nik") or "").strip()
-            e_gender = st.selectbox(
-                "Jenis Kelamin",
-                ["Laki-laki", "Perempuan"],
-                index=0 if (target.get("gender") or "Laki-laki") == "Laki-laki" else 1,
+        if not can_edit_members:
+            st.warning(
+                "Akses edit dibatasi. Hanya **Admin, Ketua, Wakil Ketua, dan Sekretaris** "
+                "yang dapat mengubah informasi anggota."
             )
-            e_dept = st.selectbox(
-                "Departemen",
-                depts,
-                index=depts.index(target["department"]) if target.get("department") in depts else 0,
-            )
-            e_phone = st.text_input("Nomor HP", value=target.get("phone") or "").strip()
-            e_alamat = st.text_area("Alamat Rumah", value=target.get("alamat_rumah") or "").strip()
-            e_foto = st.file_uploader("Update Foto Profil (`member-photos`)", type=["jpg", "jpeg", "png"])
-            simpan_edit = st.form_submit_button("Simpan Perubahan Anggota")
+        else:
+            opsi_edit = {
+                f"{m.get('name') or 'Tanpa Nama'} ({m.get('nik') or '-'})": m
+                for m in members_data
+            }
+            pilih_label = st.selectbox("Pilih Anggota", list(opsi_edit.keys()), key="edit_m_select")
+            target = opsi_edit[pilih_label]
+            depts = get_departments()
+            if target.get("department") and target["department"] not in depts:
+                depts.append(target["department"])
 
-        if simpan_edit:
-            if not e_nama or not e_nik:
-                st.error("Nama Lengkap dan NIK wajib diisi.")
-            else:
-                try:
-                    photo_url = target.get("photo_url")
-                    if e_foto is not None:
-                        folder_key = str(target.get("auth_user_id") or st.session_state.user_id)
-                        photo_url = upload_file("member-photos", folder_key, e_foto)
+            with st.form("form_edit_anggota"):
+                e_nama = st.text_input("Nama Lengkap", value=target.get("name") or "").strip()
+                e_nik = st.text_input("NIK", value=target.get("nik") or "").strip()
+                e_gender = st.selectbox(
+                    "Jenis Kelamin",
+                    ["Laki-laki", "Perempuan"],
+                    index=0 if (target.get("gender") or "Laki-laki") == "Laki-laki" else 1,
+                )
+                e_dept = st.selectbox(
+                    "Departemen",
+                    depts,
+                    index=depts.index(target["department"]) if target.get("department") in depts else 0,
+                )
+                e_phone = st.text_input("Nomor HP", value=target.get("phone") or "").strip()
+                e_alamat = st.text_area("Alamat Rumah", value=target.get("alamat_rumah") or "").strip()
+                e_foto = st.file_uploader("Update Foto Profil (`member-photos`)", type=["jpg", "jpeg", "png"])
+                simpan_edit = st.form_submit_button("Simpan Perubahan Anggota")
 
-                    q = supabase.table("members").update({
-                        "name": e_nama,
-                        "nik": e_nik,
-                        "gender": e_gender,
-                        "department": e_dept,
-                        "phone": e_phone,
-                        "alamat_rumah": e_alamat,
-                        "photo_url": photo_url,
-                        "profile_completed": True,
-                    })
-                    if target.get("id") is not None:
-                        q = q.eq("id", target["id"])
-                    else:
-                        q = q.eq("nik", target["nik"])
-                    q.execute()
-                    st.success("Data anggota berhasil diperbarui.")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Gagal memperbarui data anggota: {e}")
+            if simpan_edit:
+                if not e_nama or not e_nik:
+                    st.error("Nama Lengkap dan NIK wajib diisi.")
+                else:
+                    try:
+                        photo_url = target.get("photo_url")
+                        if e_foto is not None:
+                            folder_key = str(target.get("auth_user_id") or st.session_state.user_id)
+                            photo_url = upload_file("member-photos", folder_key, e_foto)
+
+                        q = supabase.table("members").update({
+                            "name": e_nama,
+                            "nik": e_nik,
+                            "gender": e_gender,
+                            "department": e_dept,
+                            "phone": e_phone,
+                            "alamat_rumah": e_alamat,
+                            "photo_url": photo_url,
+                            "profile_completed": True,
+                        })
+                        if target.get("id") is not None:
+                            q = q.eq("id", target["id"])
+                        else:
+                            q = q.eq("nik", target["nik"])
+                        q.execute()
+                        st.success("Data anggota berhasil diperbarui.")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Gagal memperbarui data anggota: {e}")
 
 # =====================================================
 # 6. UBAH PROFIL SENDIRI + GANTI PASSWORD
