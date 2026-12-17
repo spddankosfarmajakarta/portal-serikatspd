@@ -37,6 +37,11 @@ UNION_POSITIONS = [
     "Pengurus",
     "Bidang Advokasi",
     "Bidang Hubungan Industrial",
+    "Koordinator",
+    "Seksi Keorganisasian",
+    "Seksi kerohanian",
+    "Seksi keamanan",
+    "humas",
 ]
 
 USER_ROLES = ["anggota", "pengurus", "bendahara", "sekretaris", "admin"]
