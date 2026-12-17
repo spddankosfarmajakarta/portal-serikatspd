@@ -1248,7 +1248,7 @@ elif menu_pilihan == "5. Data Anggota & Ubah Info":
                     st.error(f"Gagal memperbarui data anggota: {e}")
 
 # =====================================================
-# 6. UBAH PROFIL SENDIRI
+# 6. UBAH PROFIL SENDIRI + GANTI PASSWORD
 # =====================================================
 elif menu_pilihan == "6. Ubah Profil Sendiri":
     st.header("6. Ubah Profil Sendiri")
@@ -1311,4 +1311,30 @@ elif menu_pilihan == "6. Ubah Profil Sendiri":
                 st.rerun()
             except Exception as e:
                 st.error(f"Gagal memperbarui profil: {e}")
-                
+
+    st.divider()
+    st.subheader("Ganti Password")
+    with st.form("form_ganti_password"):
+        pw_baru = st.text_input("Password Baru", type="password", key="pw_baru_input")
+        pw_konf = st.text_input("Konfirmasi Password Baru", type="password", key="pw_konf_input")
+        btn_pw = st.form_submit_button("Perbarui Password")
+
+    if btn_pw:
+        if len(pw_baru) < 8:
+            st.error("Password baru minimal 8 karakter.")
+        elif pw_baru != pw_konf:
+            st.error("Konfirmasi password baru tidak sama.")
+        else:
+            try:
+                upd_res = supabase.auth.update_user({"password": pw_baru})
+                if getattr(upd_res, "session", None) and upd_res.session:
+                    st.session_state.access_token = upd_res.session.access_token
+                    st.session_state.refresh_token = upd_res.session.refresh_token
+                    cookies.set(
+                        "spd_refresh_token",
+                        upd_res.session.refresh_token,
+                        max_age=60 * 60 * 24 * 7,
+                    )
+                st.success("Password berhasil diperbarui.")
+            except Exception as e:
+                st.error(f"Gagal memperbarui password: {e}")
