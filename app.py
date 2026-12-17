@@ -1380,7 +1380,7 @@ elif menu_pilihan == "7. Update Kegiatan":
 
     activities_rows = []
     try:
-        act_res = supabase.table("activities").select("*").order("event_date", desc=True).execute()
+        act_res = supabase.table("activities").select("*").order("activity_date", desc=True).execute()
         activities_rows = act_res.data or []
     except Exception:
         try:
@@ -1395,15 +1395,17 @@ elif menu_pilihan == "7. Update Kegiatan":
 
     st.divider()
 
-    # Pisahkan kegiatan terlaksana dan mendatang berdasarkan tanggal / status
+    # Pisahkan kegiatan terlaksana dan mendatang berdasarkan status / tanggal
     today_str = str(date.today())
     terlaksana_list = []
     mendatang_list = []
 
     for a in activities_rows:
-        ev_date = str(a.get("event_date") or a.get("activity_date") or "")
+        ev_date = str(a.get("activity_date") or a.get("event_date") or "")
         st_val = str(a.get("status") or "").strip().lower()
-        if st_val in ["terlaksana", "selesai", "completed", "done"] or (ev_date and ev_date < today_str):
+        if st_val in ["terlaksana", "selesai", "completed", "done"] or (
+            st_val != "mendatang" and ev_date and ev_date < today_str
+        ):
             terlaksana_list.append(a)
         else:
             mendatang_list.append(a)
@@ -1417,7 +1419,7 @@ elif menu_pilihan == "7. Update Kegiatan":
                 with st.container(border=True):
                     st.markdown(f"**{item.get('title') or item.get('name') or 'Kegiatan'}**")
                     st.caption(
-                        f"Tanggal: {item.get('event_date') or item.get('activity_date') or '-'} | "
+                        f"Tanggal: {item.get('activity_date') or item.get('event_date') or '-'} | "
                         f"Kategori: {item.get('category') or 'Umum'} | "
                         f"Lokasi: {item.get('location') or '-'}"
                     )
@@ -1435,7 +1437,7 @@ elif menu_pilihan == "7. Update Kegiatan":
                 with st.container(border=True):
                     st.markdown(f"**{item.get('title') or item.get('name') or 'Agenda Baru'}**")
                     st.caption(
-                        f"Tanggal: {item.get('event_date') or item.get('activity_date') or '-'} | "
+                        f"Tanggal: {item.get('activity_date') or item.get('event_date') or '-'} | "
                         f"Kategori: {item.get('category') or 'Gathering / Meeting'} | "
                         f"Lokasi: {item.get('location') or '-'}"
                     )
@@ -1452,10 +1454,14 @@ elif menu_pilihan == "7. Update Kegiatan":
     st.subheader("Keikutsertaan Gathering / Meeting / Acara Mendatang")
     if mendatang_list:
         opsi_kegiatan = {
-            f"{a.get('title') or a.get('name') or 'Kegiatan'} ({a.get('event_date') or a.get('activity_date') or '-'})": a
+            f"{a.get('title') or a.get('name') or 'Kegiatan'} ({a.get('activity_date') or a.get('event_date') or '-'})": a
             for a in mendatang_list
         }
-        pilih_keg_label = st.selectbox("Pilih Acara / Gathering / Meeting", list(opsi_kegiatan.keys()), key="rsvp_keg_select")
+        pilih_keg_label = st.selectbox(
+            "Pilih Acara / Gathering / Meeting",
+            list(opsi_kegiatan.keys()),
+            key="rsvp_keg_select",
+        )
         keg_terpilih = opsi_kegiatan[pilih_keg_label]
         keg_id = keg_terpilih.get("id")
 
@@ -1491,7 +1497,6 @@ elif menu_pilihan == "7. Update Kegiatan":
                 except Exception as e:
                     st.error(f"Gagal menyimpan keikutsertaan: {e}")
 
-        # Tampilkan daftar peserta yang sudah mendaftar untuk acara terpilih
         st.markdown("**Daftar Peserta Terdaftar pada Acara Ini:**")
         try:
             rsvp_res = (
@@ -1510,13 +1515,16 @@ elif menu_pilihan == "7. Update Kegiatan":
     else:
         st.info("Belum ada kegiatan mendatang yang dibuka untuk pendaftaran keikutsertaan.")
 
-    # 3. Form tambah / update kegiatan (khusus pengurus / admin)
+    # 3. Form tambah kegiatan (khusus pengurus / admin)
     if is_pengurus:
         st.divider()
         st.subheader("Tambah Kegiatan / Agenda Baru (Pengurus)")
         with st.form("form_tambah_kegiatan"):
             k_judul = st.text_input("Judul Kegiatan / Gathering / Meeting").strip()
-            k_kat = st.selectbox("Jenis Acara", ["Gathering", "Meeting", "Rapat Pengurus", "Sosial / Olahraga", "Lainnya"])
+            k_kat = st.selectbox(
+                "Jenis Acara",
+                ["Gathering", "Meeting", "Rapat Pengurus", "Sosial / Olahraga", "Lainnya"],
+            )
             k_tgl = st.date_input("Tanggal Kegiatan", value=date.today())
             k_lokasi = st.text_input("Lokasi / Link Meeting").strip()
             k_status = st.selectbox("Status Kegiatan", ["Mendatang", "Terlaksana"])
@@ -1536,8 +1544,9 @@ elif menu_pilihan == "7. Update Kegiatan":
                     supabase.table("activities").insert({
                         "title": k_judul,
                         "category": k_kat,
+                        "activity_date": str(k_tgl),
                         "event_date": str(k_tgl),
-                        "location": k_lokasi,
+                        "location": k_lokasi or "-",
                         "status": k_status,
                         "description": k_desk,
                         "cover_image_url": img_url,
