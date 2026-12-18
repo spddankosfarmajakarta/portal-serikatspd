@@ -1023,17 +1023,23 @@ elif menu_pilihan == "4. Keuangan":
     role_norm = str(current_role or "").strip().lower()
     union_norm = str(current_union_pos or "").strip().lower()
 
-    is_anggota_only = (role_norm == "anggota") and (
+    # Semua boleh melihat kecuali role anggota
+    is_anggota = (role_norm == "anggota") and (
         union_norm not in ["ketua", "wakil ketua", "sekretaris", "bendahara"]
     )
-    can_upload_finance = (role_norm in ["admin", "sekretaris", "bendahara"]) or (
-        union_norm in ["ketua", "sekretaris", "bendahara"]
-    )
-    can_approve_finance = (role_norm == "admin") or (union_norm == "ketua")
-
-    if is_anggota_only:
+    if is_anggota:
         st.error("Akses ditolak. Menu **Keuangan** tidak dapat diakses oleh role **Anggota**.")
         st.stop()
+
+    # Upload hanya untuk admin, bendahara, dan sekretaris
+    can_upload_finance = (role_norm in ["admin", "bendahara", "sekretaris"]) or (
+        union_norm in ["bendahara", "sekretaris"]
+    )
+
+    # ACC laporan tetap untuk admin dan ketua
+    can_approve_finance = (role_norm == "admin") or (union_norm == "ketua")
+
+    actor_email = st.session_state.get("user_email") or "-"
 
     trx_rows = []
     try:
@@ -1143,7 +1149,7 @@ elif menu_pilihan == "4. Keuangan":
     else:
         st.info("Belum ada raw data transaksi untuk diunduh.")
 
-    # Form Input: hanya Admin, Ketua, Sekretaris, Bendahara
+    # Form Input: hanya Admin, Bendahara, Sekretaris
     if can_upload_finance:
         st.divider()
         st.subheader("Form Input Transaksi Keuangan")
@@ -1167,7 +1173,6 @@ elif menu_pilihan == "4. Keuangan":
                         receipt_url = upload_file("receipts-image", st.session_state.user_id, bukti_trx)
 
                     payload = {
-                        "created_by_email": st.session_state.user_email,
                         "type": jenis_trx,
                         "transaction_date": str(tgl_trx),
                         "amount": nominal_trx,
@@ -1176,33 +1181,23 @@ elif menu_pilihan == "4. Keuangan":
                         "receipt_url": receipt_url,
                         "status": "Pending",
                     }
-                    try:
-                        supabase.table("finance_transactions").insert({
-                            **payload,
-                            "auth_user_id": st.session_state.user_id,
-                        }).execute()
-                    except Exception as inner_err:
-                        if "auth_user_id" in str(inner_err):
-                            supabase.table("finance_transactions").insert(payload).execute()
-                        else:
-                            raise inner_err
-
-                    st.success("Transaksi tersimpan dengan status **Pending** menunggu ACC Admin/Ketua.")
+                    supabase.table("finance_transactions").insert(payload).execute()
+                    st.success(f"Transaksi tersimpan (**Pending**) oleh **{actor_email}**.")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Gagal menyimpan transaksi: {e}")
     else:
         st.divider()
-        st.caption("Mode lihat saja: Anda tidak memiliki hak untuk meng-upload transaksi keuangan.")
+        st.caption("Mode lihat saja: upload transaksi hanya untuk Admin, Bendahara, dan Sekretaris.")
 
-    # Panel ACC: hanya Admin & Ketua
+    # Panel ACC: Admin & Ketua
     if can_approve_finance and trx_rows:
         pending_rows = [
             r for r in trx_rows
             if str(r.get("status") or "Pending").strip().lower() == "pending"
         ]
         st.divider()
-        st.subheader("ACC Laporan Keuangan (Khusus Admin & Ketua)")
+        st.subheader("ACC Laporan Keuangan (Admin & Ketua)")
         if not pending_rows:
             st.info("Tidak ada laporan berstatus **Pending**.")
         else:
@@ -1219,9 +1214,8 @@ elif menu_pilihan == "4. Keuangan":
                     try:
                         supabase.table("finance_transactions").update({
                             "status": "Approved",
-                            "approved_by_email": st.session_state.user_email,
                         }).eq("id", target_trx["id"]).execute()
-                        st.success(f"Laporan #{target_trx['id']} berhasil di-ACC (**Approved**).")
+                        st.success(f"Laporan #{target_trx['id']} di-ACC (**Approved**) oleh **{actor_email}**.")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Gagal ACC laporan: {e}")
@@ -1230,9 +1224,8 @@ elif menu_pilihan == "4. Keuangan":
                     try:
                         supabase.table("finance_transactions").update({
                             "status": "Rejected",
-                            "approved_by_email": st.session_state.user_email,
                         }).eq("id", target_trx["id"]).execute()
-                        st.warning(f"Laporan #{target_trx['id']} ditolak (**Rejected**).")
+                        st.warning(f"Laporan #{target_trx['id']} ditolak (**Rejected**) oleh **{actor_email}**.")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Gagal menolak laporan: {e}")
@@ -1245,8 +1238,13 @@ elif menu_pilihan == "4. Keuangan":
             with r_col_info:
                 nominal_val = float(pd.to_numeric(row.get("amount"), errors="coerce") or 0.0)
                 status_val = str(row.get("status") or "Pending")
-                approved_by = row.get("approved_by_email")
-                acc_info = f" | <b>ACC:</b> {approved_by}" if approved_by else ""
+                status_low = status_val.strip().lower()
+                created_label = row.get("created_by_email") or row.get("created_by") or actor_email
+                approved_label = (
+                    row.get("approved_by_email")
+                    or row.get("approved_by")
+                    or (actor_email if status_low in ["approved", "rejected"] else "-")
+                )
                 st.markdown(
                     f"""
                     <div class="trx-row-card">
@@ -1257,7 +1255,7 @@ elif menu_pilihan == "4. Keuangan":
                             <b>Tanggal:</b> {row.get("transaction_date") or "-"} | <b>Kategori:</b> {row.get("category") or "-"}
                         </div>
                         <div style="font-size:12px; opacity:0.85; margin-top:4px;">
-                            {row.get("description") or "-"}{acc_info}
+                            {row.get("description") or "-"} | <b>Input:</b> {created_label} | <b>ACC:</b> {approved_label}
                         </div>
                     </div>
                     """,
