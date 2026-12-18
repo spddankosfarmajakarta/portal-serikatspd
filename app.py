@@ -1058,10 +1058,12 @@ elif menu_pilihan == "4. Keuangan":
     total_masuk = 0.0
     total_keluar = 0.0
     total_pending = 0
-    if not df_trx.empty and "type" in df_trx.columns and "amount" in df_trx.columns:
+    type_col = "transaction_type" if (not df_trx.empty and "transaction_type" in df_trx.columns) else "type"
+
+    if not df_trx.empty and type_col in df_trx.columns and "amount" in df_trx.columns:
         df_trx["amount_num"] = pd.to_numeric(df_trx["amount"], errors="coerce").fillna(0.0)
         df_trx["jenis_norm"] = (
-            df_trx["type"]
+            df_trx[type_col]
             .astype(str)
             .str.strip()
             .str.lower()
@@ -1173,13 +1175,14 @@ elif menu_pilihan == "4. Keuangan":
                         receipt_url = upload_file("receipts-image", st.session_state.user_id, bukti_trx)
 
                     payload = {
-                        "type": jenis_trx,
+                        "transaction_type": jenis_trx,
                         "transaction_date": str(tgl_trx),
-                        "amount": nominal_trx,
+                        "amount": float(nominal_trx),
                         "category": kategori_trx,
                         "description": ket_trx,
                         "receipt_url": receipt_url,
                         "status": "Pending",
+                        "created_by_email": st.session_state.get("user_email"),
                     }
                     supabase.table("finance_transactions").insert(payload).execute()
                     st.success(f"Transaksi tersimpan (**Pending**) oleh **{actor_email}**.")
@@ -1202,7 +1205,7 @@ elif menu_pilihan == "4. Keuangan":
             st.info("Tidak ada laporan berstatus **Pending**.")
         else:
             opsi_acc = {
-                f"#{r.get('id')} | {r.get('transaction_date')} | {r.get('type')} | {r.get('category')} | Rp {float(pd.to_numeric(r.get('amount'), errors='coerce') or 0.0):,.0f}": r
+                f"#{r.get('id')} | {r.get('transaction_date')} | {r.get('transaction_type') or r.get('type') or '-'} | {r.get('category')} | Rp {float(pd.to_numeric(r.get('amount'), errors='coerce') or 0.0):,.0f}": r
                 for r in pending_rows
             }
             pilih_acc = st.selectbox("Pilih Laporan Pending", list(opsi_acc.keys()), key="acc_trx_select")
@@ -1214,6 +1217,7 @@ elif menu_pilihan == "4. Keuangan":
                     try:
                         supabase.table("finance_transactions").update({
                             "status": "Approved",
+                            "approved_by_email": st.session_state.get("user_email"),
                         }).eq("id", target_trx["id"]).execute()
                         st.success(f"Laporan #{target_trx['id']} di-ACC (**Approved**) oleh **{actor_email}**.")
                         st.rerun()
@@ -1224,6 +1228,7 @@ elif menu_pilihan == "4. Keuangan":
                     try:
                         supabase.table("finance_transactions").update({
                             "status": "Rejected",
+                            "approved_by_email": st.session_state.get("user_email"),
                         }).eq("id", target_trx["id"]).execute()
                         st.warning(f"Laporan #{target_trx['id']} ditolak (**Rejected**) oleh **{actor_email}**.")
                         st.rerun()
@@ -1237,19 +1242,19 @@ elif menu_pilihan == "4. Keuangan":
             r_col_info, r_col_receipt = st.columns([3.5, 1.3], vertical_alignment="center")
             with r_col_info:
                 nominal_val = float(pd.to_numeric(row.get("amount"), errors="coerce") or 0.0)
+                jenis_val = row.get("transaction_type") or row.get("type") or "-"
                 status_val = str(row.get("status") or "Pending")
                 status_low = status_val.strip().lower()
-                created_label = row.get("created_by_email") or row.get("created_by") or actor_email
+                created_label = row.get("created_by_email") or actor_email
                 approved_label = (
                     row.get("approved_by_email")
-                    or row.get("approved_by")
                     or (actor_email if status_low in ["approved", "rejected"] else "-")
                 )
                 st.markdown(
                     f"""
                     <div class="trx-row-card">
                         <div style="font-weight:700; font-size:15px;">
-                            {row.get("type") or "-"} • Rp {nominal_val:,.0f} • <span style="opacity:0.9;">[{status_val}]</span>
+                            {jenis_val} • Rp {nominal_val:,.0f} • <span style="opacity:0.9;">[{status_val}]</span>
                         </div>
                         <div style="font-size:13px; margin-top:2px;">
                             <b>Tanggal:</b> {row.get("transaction_date") or "-"} | <b>Kategori:</b> {row.get("category") or "-"}
