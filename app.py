@@ -1015,18 +1015,34 @@ elif menu_pilihan == "3. Atur Role & Posisi":
                 st.error(f"Gagal memperbarui role/posisi: {e}")
 
 # =====================================================
-# 4. KEUANGAN (GRAFIK + DOWNLOAD CSV + LIST + RECEIPT KANAN)
+# 4. KEUANGAN (GRAFIK + DOWNLOAD CSV + LIST + RECEIPT KANAN + ACC)
 # =====================================================
 elif menu_pilihan == "4. Keuangan":
     st.header("4. Keuangan")
 
-    if not is_pengurus:
-        st.warning("Akses ditolak. Dashboard **Keuangan** hanya dapat diakses oleh pengurus.")
+    role_norm = str(current_role or "").strip().lower()
+    union_norm = str(current_union_pos or "").strip().lower()
+
+    is_anggota_only = (role_norm == "anggota") and (
+        union_norm not in ["ketua", "wakil ketua", "sekretaris", "bendahara"]
+    )
+    can_upload_finance = (role_norm in ["admin", "sekretaris", "bendahara"]) or (
+        union_norm in ["ketua", "sekretaris", "bendahara"]
+    )
+    can_approve_finance = (role_norm == "admin") or (union_norm == "ketua")
+
+    if is_anggota_only:
+        st.error("Akses ditolak. Menu **Keuangan** tidak dapat diakses oleh role **Anggota**.")
         st.stop()
 
     trx_rows = []
     try:
-        t_res = supabase.table("finance_transactions").select("*").order("transaction_date", desc=True).execute()
+        t_res = (
+            supabase.table("finance_transactions")
+            .select("*")
+            .order("transaction_date", desc=True)
+            .execute()
+        )
         trx_rows = t_res.data or []
     except Exception as e:
         st.error(f"Gagal memuat `finance_transactions`: {e}")
@@ -1035,20 +1051,37 @@ elif menu_pilihan == "4. Keuangan":
 
     total_masuk = 0.0
     total_keluar = 0.0
+    total_pending = 0
     if not df_trx.empty and "type" in df_trx.columns and "amount" in df_trx.columns:
         df_trx["amount_num"] = pd.to_numeric(df_trx["amount"], errors="coerce").fillna(0.0)
-        df_trx["jenis_norm"] = df_trx["type"].astype(str).str.strip().str.lower().map(
-            lambda x: "Pemasukan" if x in ["pemasukan", "income", "masuk"] else "Pengeluaran"
+        df_trx["jenis_norm"] = (
+            df_trx["type"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .map(lambda x: "Pemasukan" if x in ["pemasukan", "income", "masuk"] else "Pengeluaran")
         )
-        total_masuk = float(df_trx[df_trx["jenis_norm"] == "Pemasukan"]["amount_num"].sum())
-        total_keluar = float(df_trx[df_trx["jenis_norm"] == "Pengeluaran"]["amount_num"].sum())
+        if "status" in df_trx.columns:
+            status_series = df_trx["status"].fillna("Pending").astype(str).str.strip().str.lower()
+            approved_mask = status_series.isin(["approved", "disetujui", "acc", "di-acc"])
+            total_pending = int((status_series == "pending").sum())
+        else:
+            approved_mask = pd.Series([True] * len(df_trx), index=df_trx.index)
+
+        total_masuk = float(
+            df_trx[approved_mask & (df_trx["jenis_norm"] == "Pemasukan")]["amount_num"].sum()
+        )
+        total_keluar = float(
+            df_trx[approved_mask & (df_trx["jenis_norm"] == "Pengeluaran")]["amount_num"].sum()
+        )
 
     saldo = total_masuk - total_keluar
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Total Pemasukan", f"Rp {total_masuk:,.0f}")
-    m2.metric("Total Pengeluaran", f"Rp {total_keluar:,.0f}")
-    m3.metric("Saldo Kas", f"Rp {saldo:,.0f}")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Total Pemasukan (ACC)", f"Rp {total_masuk:,.0f}")
+    m2.metric("Total Pengeluaran (ACC)", f"Rp {total_keluar:,.0f}")
+    m3.metric("Saldo Kas (ACC)", f"Rp {saldo:,.0f}")
+    m4.metric("Menunggu ACC", f"{total_pending} laporan")
 
     st.divider()
     st.subheader("Rincian Grafik Keuangan")
@@ -1071,7 +1104,7 @@ elif menu_pilihan == "4. Keuangan":
                     ),
                     tooltip=["Jenis", alt.Tooltip("Nominal:Q", format=",.0f")],
                 )
-                .properties(height=270, title="Perbandingan Pemasukan vs Pengeluaran")
+                .properties(height=270, title="Perbandingan Pemasukan vs Pengeluaran (ACC)")
             )
             st.altair_chart(ch_jenis, use_container_width=True)
 
@@ -1110,41 +1143,99 @@ elif menu_pilihan == "4. Keuangan":
     else:
         st.info("Belum ada raw data transaksi untuk diunduh.")
 
-    st.divider()
-    st.subheader("Form Input Transaksi Keuangan")
+    # Form Input: hanya Admin, Ketua, Sekretaris, Bendahara
+    if can_upload_finance:
+        st.divider()
+        st.subheader("Form Input Transaksi Keuangan")
 
-    with st.form("form_keuangan"):
-        jenis_trx = st.selectbox("Jenis Transaksi", ["Pengeluaran", "Pemasukan"])
-        tgl_trx = st.date_input("Tanggal Transaksi", value=date.today())
-        nominal_trx = st.number_input("Nominal (Rp)", min_value=0.0, step=1000.0)
-        kategori_trx = st.text_input("Kategori").strip()
-        ket_trx = st.text_area("Keterangan").strip()
-        bukti_trx = st.file_uploader("Bukti Struk / Nota (`receipts-image`)", type=["jpg", "jpeg", "png", "pdf"])
-        simpan_trx = st.form_submit_button("Simpan Transaksi")
+        with st.form("form_keuangan"):
+            jenis_trx = st.selectbox("Jenis Transaksi", ["Pengeluaran", "Pemasukan"])
+            tgl_trx = st.date_input("Tanggal Transaksi", value=date.today())
+            nominal_trx = st.number_input("Nominal (Rp)", min_value=0.0, step=1000.0)
+            kategori_trx = st.text_input("Kategori").strip()
+            ket_trx = st.text_area("Keterangan").strip()
+            bukti_trx = st.file_uploader("Bukti Struk / Nota (`receipts-image`)", type=["jpg", "jpeg", "png", "pdf"])
+            simpan_trx = st.form_submit_button("Simpan Transaksi (Pending)")
 
-    if simpan_trx:
-        if nominal_trx <= 0 or not kategori_trx:
-            st.error("Nominal harus lebih dari 0 dan kategori wajib diisi.")
+        if simpan_trx:
+            if nominal_trx <= 0 or not kategori_trx:
+                st.error("Nominal harus lebih dari 0 dan kategori wajib diisi.")
+            else:
+                try:
+                    receipt_url = None
+                    if bukti_trx is not None:
+                        receipt_url = upload_file("receipts-image", st.session_state.user_id, bukti_trx)
+
+                    payload = {
+                        "created_by_email": st.session_state.user_email,
+                        "type": jenis_trx,
+                        "transaction_date": str(tgl_trx),
+                        "amount": nominal_trx,
+                        "category": kategori_trx,
+                        "description": ket_trx,
+                        "receipt_url": receipt_url,
+                        "status": "Pending",
+                    }
+                    try:
+                        supabase.table("finance_transactions").insert({
+                            **payload,
+                            "auth_user_id": st.session_state.user_id,
+                        }).execute()
+                    except Exception as inner_err:
+                        if "auth_user_id" in str(inner_err):
+                            supabase.table("finance_transactions").insert(payload).execute()
+                        else:
+                            raise inner_err
+
+                    st.success("Transaksi tersimpan dengan status **Pending** menunggu ACC Admin/Ketua.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Gagal menyimpan transaksi: {e}")
+    else:
+        st.divider()
+        st.caption("Mode lihat saja: Anda tidak memiliki hak untuk meng-upload transaksi keuangan.")
+
+    # Panel ACC: hanya Admin & Ketua
+    if can_approve_finance and trx_rows:
+        pending_rows = [
+            r for r in trx_rows
+            if str(r.get("status") or "Pending").strip().lower() == "pending"
+        ]
+        st.divider()
+        st.subheader("ACC Laporan Keuangan (Khusus Admin & Ketua)")
+        if not pending_rows:
+            st.info("Tidak ada laporan berstatus **Pending**.")
         else:
-            try:
-                receipt_url = None
-                if bukti_trx is not None:
-                    receipt_url = upload_file("receipts-image", st.session_state.user_id, bukti_trx)
+            opsi_acc = {
+                f"#{r.get('id')} | {r.get('transaction_date')} | {r.get('type')} | {r.get('category')} | Rp {float(pd.to_numeric(r.get('amount'), errors='coerce') or 0.0):,.0f}": r
+                for r in pending_rows
+            }
+            pilih_acc = st.selectbox("Pilih Laporan Pending", list(opsi_acc.keys()), key="acc_trx_select")
+            target_trx = opsi_acc[pilih_acc]
 
-                supabase.table("finance_transactions").insert({
-                    "auth_user_id": st.session_state.user_id,
-                    "created_by_email": st.session_state.user_email,
-                    "type": jenis_trx,
-                    "transaction_date": str(tgl_trx),
-                    "amount": nominal_trx,
-                    "category": kategori_trx,
-                    "description": ket_trx,
-                    "receipt_url": receipt_url,
-                }).execute()
-                st.success("Transaksi keuangan berhasil disimpan.")
-                st.rerun()
-            except Exception as e:
-                st.error(f"Gagal menyimpan transaksi: {e}")
+            col_acc1, col_acc2 = st.columns(2)
+            with col_acc1:
+                if st.button("✅ ACC / Setujui Laporan", type="primary"):
+                    try:
+                        supabase.table("finance_transactions").update({
+                            "status": "Approved",
+                            "approved_by_email": st.session_state.user_email,
+                        }).eq("id", target_trx["id"]).execute()
+                        st.success(f"Laporan #{target_trx['id']} berhasil di-ACC (**Approved**).")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Gagal ACC laporan: {e}")
+            with col_acc2:
+                if st.button("❌ Tolak Laporan"):
+                    try:
+                        supabase.table("finance_transactions").update({
+                            "status": "Rejected",
+                            "approved_by_email": st.session_state.user_email,
+                        }).eq("id", target_trx["id"]).execute()
+                        st.warning(f"Laporan #{target_trx['id']} ditolak (**Rejected**).")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Gagal menolak laporan: {e}")
 
     st.divider()
     st.subheader("Daftar Transaksi Keuangan & Foto Receipt")
@@ -1153,17 +1244,20 @@ elif menu_pilihan == "4. Keuangan":
             r_col_info, r_col_receipt = st.columns([3.5, 1.3], vertical_alignment="center")
             with r_col_info:
                 nominal_val = float(pd.to_numeric(row.get("amount"), errors="coerce") or 0.0)
+                status_val = str(row.get("status") or "Pending")
+                approved_by = row.get("approved_by_email")
+                acc_info = f" | <b>ACC:</b> {approved_by}" if approved_by else ""
                 st.markdown(
                     f"""
                     <div class="trx-row-card">
                         <div style="font-weight:700; font-size:15px;">
-                            {row.get("type") or "-"} • Rp {nominal_val:,.0f}
+                            {row.get("type") or "-"} • Rp {nominal_val:,.0f} • <span style="opacity:0.9;">[{status_val}]</span>
                         </div>
                         <div style="font-size:13px; margin-top:2px;">
                             <b>Tanggal:</b> {row.get("transaction_date") or "-"} | <b>Kategori:</b> {row.get("category") or "-"}
                         </div>
                         <div style="font-size:12px; opacity:0.85; margin-top:4px;">
-                            {row.get("description") or "-"}
+                            {row.get("description") or "-"}{acc_info}
                         </div>
                     </div>
                     """,
