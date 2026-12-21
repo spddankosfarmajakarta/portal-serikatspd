@@ -42,7 +42,8 @@ UNION_POSITIONS = [
     "Seksi kerohanian",
     "Seksi keamanan",
     "Seksi Olahraga",
-    "Seksi Seni & Budaya"
+    "Seksi Seni & Budaya",
+    "Penasehat",
     "humas",
 ]
 
