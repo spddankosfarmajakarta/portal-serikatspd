@@ -893,7 +893,13 @@ elif menu_pilihan == "2. Keluhan / Saran":
 
     actor_email = str(st.session_state.get("user_email") or "").strip()
     role_norm = str(current_role or "").strip().lower()
+    union_norm = str(current_union_pos or "").strip().lower()
+
     is_admin = role_norm == "admin"
+    is_anggota = (role_norm == "anggota") and (
+        union_norm not in ["ketua", "wakil ketua", "sekretaris", "bendahara"]
+    )
+    can_close_complaint = not is_anggota
 
     # Resolve member_id (NOT NULL di public.complaints)
     resolved_member_id = st.session_state.get("member_id")
@@ -917,7 +923,14 @@ elif menu_pilihan == "2. Keluhan / Saran":
         kategori = st.selectbox("Kategori", ["Keluhan", "Saran", "Aspirasi"])
         judul = st.text_input("Judul").strip()
         isi = st.text_area("Isi Keluhan / Saran").strip()
-        kirim_anonim = st.checkbox("Kirim sebagai anonim (sembunyikan identitas di tampilan)", value=False)
+        lampiran = st.file_uploader(
+            "Lampiran Foto / Bukti (opsional)",
+            type=["jpg", "jpeg", "png", "pdf"],
+        )
+        kirim_anonim = st.checkbox(
+            "Kirim sebagai anonim (sembunyikan identitas di tampilan)",
+            value=False,
+        )
         kirim_btn = st.form_submit_button("Kirim")
 
     if kirim_btn:
@@ -926,24 +939,37 @@ elif menu_pilihan == "2. Keluhan / Saran":
         elif resolved_member_id is None:
             st.error("`member_id` tidak ditemukan untuk akun ini. Pastikan email terdaftar di tabel `members`.")
         else:
-            formatted_message = f"[{kategori}] {isi}"
-            payload = {
-                "member_id": int(resolved_member_id),
-                "title": judul,
-                "message": formatted_message,
-                "is_anonymous": bool(kirim_anonim),
-                "status": "OPEN",
-                "email": None if kirim_anonim else (actor_email or None),
-            }
             try:
+                attachment_url = None
+                if lampiran is not None:
+                    upload_owner = str(st.session_state.get("user_id") or resolved_member_id)
+                    for bucket_name in ["complaints-attachments", "receipts-image"]:
+                        try:
+                            attachment_url = upload_file(bucket_name, upload_owner, lampiran)
+                            break
+                        except Exception:
+                            attachment_url = None
+                    if attachment_url is None:
+                        st.warning("Lampiran gagal diunggah ke storage; tiket tetap disimpan tanpa lampiran.")
+
+                formatted_message = f"[{kategori}] {isi}"
+                payload = {
+                    "member_id": int(resolved_member_id),
+                    "title": judul,
+                    "message": formatted_message,
+                    "is_anonymous": bool(kirim_anonim),
+                    "status": "OPEN",
+                    "attachment_url": attachment_url,
+                    "email": None if kirim_anonim else (actor_email or None),
+                }
                 supabase.table("complaints").insert(payload).execute()
                 st.success("Keluhan / saran berhasil dikirim.")
                 st.rerun()
             except Exception as e:
                 st.error(f"Gagal mengirim keluhan/saran: {e}")
 
-    st.divider()
-    st.subheader("Riwayat Keluhan / Saran")
+    # Muat data riwayat
+    rows = []
     try:
         comp_res = (
             supabase.table("complaints")
@@ -952,29 +978,143 @@ elif menu_pilihan == "2. Keluhan / Saran":
             .execute()
         )
         rows = comp_res.data or []
-        if rows:
-            df_comp = pd.DataFrame(rows)
-
-            # Hanya admin yang bisa mendownload raw data CSV
-            if is_admin:
-                csv_comp = df_comp.to_csv(index=False).encode("utf-8-sig")
-                st.download_button(
-                    label="⬇️ Download Raw Data Keluhan / Saran (CSV)",
-                    data=csv_comp,
-                    file_name=f"keluhan_saran_raw_{date.today()}.csv",
-                    mime="text/csv",
-                )
-
-            # Semua role melihat semua data; identitas anonim disamarkan untuk non-admin
-            display_df = df_comp.copy()
-            if not is_admin and "is_anonymous" in display_df.columns and "email" in display_df.columns:
-                anon_mask = display_df["is_anonymous"].fillna(False).astype(bool)
-                display_df.loc[anon_mask, "email"] = "Anonim"
-            st.dataframe(display_df, use_container_width=True)
-        else:
-            st.info("Belum ada keluhan/saran tercatat.")
     except Exception as e:
         st.error(f"Gagal memuat data `complaints`: {e}")
+
+    df_comp = pd.DataFrame(rows) if rows else pd.DataFrame()
+
+    # Grafik & Ringkasan Status OPEN vs CLOSED
+    st.divider()
+    st.subheader("Grafik Status Keluhan / Saran (OPEN vs CLOSED)")
+
+    if not df_comp.empty:
+        status_norm = (
+            df_comp["status"].fillna("OPEN").astype(str).str.strip().str.upper()
+            if "status" in df_comp.columns
+            else pd.Series(["OPEN"] * len(df_comp), index=df_comp.index)
+        )
+        status_norm = status_norm.replace({"CLOSED": "CLOSED", "CLOSE": "CLOSED", "OPEN": "OPEN"})
+        total_tiket = len(df_comp)
+        open_count = int((status_norm == "OPEN").sum())
+        closed_count = int((status_norm == "CLOSED").sum())
+
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Total Masuk", f"{total_tiket}")
+        k2.metric("OPEN", f"{open_count}")
+        k3.metric("CLOSED", f"{closed_count}")
+
+        chart_status_df = pd.DataFrame({
+            "Status": ["OPEN", "CLOSED"],
+            "Jumlah": [open_count, closed_count],
+        })
+
+        bars = (
+            alt.Chart(chart_status_df)
+            .mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6, size=72)
+            .encode(
+                x=alt.X("Status:N", sort=["OPEN", "CLOSED"], title="Status Tiket", axis=alt.Axis(labelAngle=0)),
+                y=alt.Y("Jumlah:Q", title="Jumlah Tiket", axis=alt.Axis(tickMinStep=1, format="d")),
+                color=alt.Color(
+                    "Status:N",
+                    scale=alt.Scale(domain=["OPEN", "CLOSED"], range=["#F59E0B", "#16A34A"]),
+                    legend=None,
+                ),
+                tooltip=[
+                    alt.Tooltip("Status:N", title="Status"),
+                    alt.Tooltip("Jumlah:Q", title="Jumlah", format="d"),
+                ],
+            )
+        )
+        labels = (
+            alt.Chart(chart_status_df)
+            .mark_text(dy=-12, fontSize=14, fontWeight="bold")
+            .encode(
+                x=alt.X("Status:N", sort=["OPEN", "CLOSED"]),
+                y=alt.Y("Jumlah:Q"),
+                text=alt.Text("Jumlah:Q", format="d"),
+            )
+        )
+        st.altair_chart((bars + labels).properties(height=280), use_container_width=True)
+    else:
+        st.info("Belum ada data untuk menampilkan grafik OPEN vs CLOSED.")
+
+    # Panel Close Tiket (semua role kecuali anggota)
+    if can_close_complaint and rows:
+        open_rows = [
+            r for r in rows
+            if str(r.get("status") or "OPEN").strip().upper() != "CLOSED"
+        ]
+        st.divider()
+        st.subheader("Tutup (CLOSE) Keluhan / Saran")
+        if not open_rows:
+            st.info("Semua keluhan/saran sudah berstatus **CLOSED**.")
+        else:
+            opsi_close = {
+                f"#{r.get('id')} | {r.get('title') or '-'} | {(r.get('email') or ('Anonim' if r.get('is_anonymous') else '-'))}": r
+                for r in open_rows
+            }
+            pilih_close = st.selectbox("Pilih Tiket OPEN", list(opsi_close.keys()), key="close_comp_select")
+            target_comp = opsi_close[pilih_close]
+
+            if st.button("🔒 Tandai CLOSED", type="primary"):
+                try:
+                    supabase.table("complaints").update({
+                        "status": "CLOSED",
+                    }).eq("id", target_comp["id"]).execute()
+                    st.success(f"Tiket #{target_comp['id']} berhasil diubah menjadi **CLOSED**.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Gagal menutup tiket: {e}")
+
+    # Riwayat + Lampiran + CSV Khusus Admin
+    st.divider()
+    st.subheader("Riwayat Keluhan / Saran & Lampiran")
+    if not df_comp.empty:
+        if is_admin:
+            csv_comp = df_comp.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="⬇️ Download Raw Data Keluhan / Saran (CSV)",
+                data=csv_comp,
+                file_name=f"keluhan_saran_raw_{date.today()}.csv",
+                mime="text/csv",
+            )
+
+        for row in rows:
+            c_info, c_att = st.columns([3.6, 1.3], vertical_alignment="center")
+            with c_info:
+                is_anon = bool(row.get("is_anonymous"))
+                pengirim = "Anonim" if (is_anon and not is_admin) else (row.get("email") or "-")
+                if is_anon and is_admin:
+                    pengirim = f"Anonim ({row.get('email') or 'tanpa email'})"
+                status_val = str(row.get("status") or "OPEN").upper()
+
+                st.markdown(
+                    f"""
+                    <div class="trx-row-card">
+                        <div style="font-weight:700; font-size:15px;">
+                            #{row.get("id")} • {row.get("title") or "-"} • [{status_val}]
+                        </div>
+                        <div style="font-size:13px; margin-top:2px;">
+                            <b>Pengirim:</b> {pengirim} | <b>Tanggal:</b> {str(row.get("created_at") or "-")[:19]}
+                        </div>
+                        <div style="font-size:13px; margin-top:4px;">
+                            {row.get("message") or "-"}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with c_att:
+                att_url = row.get("attachment_url")
+                if att_url:
+                    if is_image_url(att_url):
+                        st.image(att_url, caption="Lampiran", width=150)
+                    else:
+                        st.markdown(f"[📎 Lihat Lampiran]({att_url})")
+                else:
+                    st.caption("Tidak ada lampiran")
+    else:
+        st.info("Belum ada keluhan/saran tercatat.")
 
 # =====================================================
 # 3. ATUR ROLE & POSISI
