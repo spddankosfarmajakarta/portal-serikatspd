@@ -891,50 +891,56 @@ if menu_pilihan == "1. Dashboard":
 elif menu_pilihan == "2. Keluhan / Saran":
     st.header("2. Keluhan / Saran")
 
-    actor_email = st.session_state.get("user_email") or ""
+    actor_email = str(st.session_state.get("user_email") or "").strip()
     role_norm = str(current_role or "").strip().lower()
-    union_norm = str(current_union_pos or "").strip().lower()
     is_admin = role_norm == "admin"
-    is_pengurus_view = (role_norm in ["admin", "sekretaris", "bendahara"]) or (
-        union_norm in ["ketua", "wakil ketua", "sekretaris", "bendahara"]
-    )
+
+    # Resolve member_id (NOT NULL di public.complaints)
+    resolved_member_id = st.session_state.get("member_id")
+    if not resolved_member_id and "current_member_id" in globals():
+        resolved_member_id = current_member_id
+    if not resolved_member_id and actor_email:
+        try:
+            m_res = (
+                supabase.table("members")
+                .select("id")
+                .ilike("email", actor_email)
+                .limit(1)
+                .execute()
+            )
+            if m_res.data:
+                resolved_member_id = m_res.data[0].get("id")
+        except Exception:
+            resolved_member_id = None
 
     with st.form("form_keluhan"):
         kategori = st.selectbox("Kategori", ["Keluhan", "Saran", "Aspirasi"])
         judul = st.text_input("Judul").strip()
         isi = st.text_area("Isi Keluhan / Saran").strip()
+        kirim_anonim = st.checkbox("Kirim sebagai anonim (sembunyikan identitas di tampilan)", value=False)
         kirim_btn = st.form_submit_button("Kirim")
 
     if kirim_btn:
         if not judul or not isi:
             st.error("Judul dan isi wajib diisi.")
+        elif resolved_member_id is None:
+            st.error("`member_id` tidak ditemukan untuk akun ini. Pastikan email terdaftar di tabel `members`.")
         else:
+            formatted_message = f"[{kategori}] {isi}"
             payload = {
-                "email": actor_email,
-                "category": kategori,
+                "member_id": int(resolved_member_id),
                 "title": judul,
-                "description": isi,
+                "message": formatted_message,
+                "is_anonymous": bool(kirim_anonim),
                 "status": "OPEN",
+                "email": None if kirim_anonim else (actor_email or None),
             }
             try:
                 supabase.table("complaints").insert(payload).execute()
                 st.success("Keluhan / saran berhasil dikirim.")
                 st.rerun()
             except Exception as e:
-                err_msg = str(e)
-                if "PGRST204" in err_msg:
-                    cleaned_payload = dict(payload)
-                    for col in ["email", "status"]:
-                        if f"'{col}' column" in err_msg:
-                            cleaned_payload.pop(col, None)
-                    try:
-                        supabase.table("complaints").insert(cleaned_payload).execute()
-                        st.success("Keluhan / saran berhasil dikirim.")
-                        st.rerun()
-                    except Exception as inner_e:
-                        st.error(f"Gagal mengirim keluhan/saran: {inner_e}")
-                else:
-                    st.error(f"Gagal mengirim keluhan/saran: {e}")
+                st.error(f"Gagal mengirim keluhan/saran: {e}")
 
     st.divider()
     st.subheader("Riwayat Keluhan / Saran")
@@ -948,23 +954,23 @@ elif menu_pilihan == "2. Keluhan / Saran":
         rows = comp_res.data or []
         if rows:
             df_comp = pd.DataFrame(rows)
-            if not is_pengurus_view and "email" in df_comp.columns and actor_email:
-                df_comp = df_comp[
-                    df_comp["email"].fillna("").astype(str).str.lower() == actor_email.lower()
-                ]
 
-            if df_comp.empty:
-                st.info("Belum ada keluhan/saran milik akun Anda.")
-            else:
-                if is_admin:
-                    csv_comp = df_comp.to_csv(index=False).encode("utf-8-sig")
-                    st.download_button(
-                        label="⬇️ Download Raw Data Keluhan / Saran (CSV)",
-                        data=csv_comp,
-                        file_name=f"keluhan_saran_raw_{date.today()}.csv",
-                        mime="text/csv",
-                    )
-                st.dataframe(df_comp, use_container_width=True)
+            # Hanya admin yang bisa mendownload raw data CSV
+            if is_admin:
+                csv_comp = df_comp.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label="⬇️ Download Raw Data Keluhan / Saran (CSV)",
+                    data=csv_comp,
+                    file_name=f"keluhan_saran_raw_{date.today()}.csv",
+                    mime="text/csv",
+                )
+
+            # Semua role melihat semua data; identitas anonim disamarkan untuk non-admin
+            display_df = df_comp.copy()
+            if not is_admin and "is_anonymous" in display_df.columns and "email" in display_df.columns:
+                anon_mask = display_df["is_anonymous"].fillna(False).astype(bool)
+                display_df.loc[anon_mask, "email"] = "Anonim"
+            st.dataframe(display_df, use_container_width=True)
         else:
             st.info("Belum ada keluhan/saran tercatat.")
     except Exception as e:
