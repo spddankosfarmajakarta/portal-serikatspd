@@ -891,6 +891,14 @@ if menu_pilihan == "1. Dashboard":
 elif menu_pilihan == "2. Keluhan / Saran":
     st.header("2. Keluhan / Saran")
 
+    actor_email = st.session_state.get("user_email") or ""
+    role_norm = str(current_role or "").strip().lower()
+    union_norm = str(current_union_pos or "").strip().lower()
+    is_admin = role_norm == "admin"
+    is_pengurus_view = (role_norm in ["admin", "sekretaris", "bendahara"]) or (
+        union_norm in ["ketua", "wakil ketua", "sekretaris", "bendahara"]
+    )
+
     with st.form("form_keluhan"):
         kategori = st.selectbox("Kategori", ["Keluhan", "Saran", "Aspirasi"])
         judul = st.text_input("Judul").strip()
@@ -901,26 +909,62 @@ elif menu_pilihan == "2. Keluhan / Saran":
         if not judul or not isi:
             st.error("Judul dan isi wajib diisi.")
         else:
+            payload = {
+                "email": actor_email,
+                "category": kategori,
+                "title": judul,
+                "description": isi,
+                "status": "OPEN",
+            }
             try:
-                supabase.table("complaints").insert({
-                    "auth_user_id": st.session_state.user_id,
-                    "email": st.session_state.user_email,
-                    "category": kategori,
-                    "title": judul,
-                    "description": isi,
-                    "status": "OPEN",
-                }).execute()
+                supabase.table("complaints").insert(payload).execute()
                 st.success("Keluhan / saran berhasil dikirim.")
                 st.rerun()
             except Exception as e:
-                st.error(f"Gagal mengirim keluhan/saran: {e}")
+                err_msg = str(e)
+                if "PGRST204" in err_msg:
+                    cleaned_payload = dict(payload)
+                    for col in ["email", "status"]:
+                        if f"'{col}' column" in err_msg:
+                            cleaned_payload.pop(col, None)
+                    try:
+                        supabase.table("complaints").insert(cleaned_payload).execute()
+                        st.success("Keluhan / saran berhasil dikirim.")
+                        st.rerun()
+                    except Exception as inner_e:
+                        st.error(f"Gagal mengirim keluhan/saran: {inner_e}")
+                else:
+                    st.error(f"Gagal mengirim keluhan/saran: {e}")
 
     st.divider()
     st.subheader("Riwayat Keluhan / Saran")
     try:
-        comp_res = supabase.table("complaints").select("*").order("created_at", desc=True).execute()
-        if comp_res.data:
-            st.dataframe(pd.DataFrame(comp_res.data), use_container_width=True)
+        comp_res = (
+            supabase.table("complaints")
+            .select("*")
+            .order("created_at", desc=True)
+            .execute()
+        )
+        rows = comp_res.data or []
+        if rows:
+            df_comp = pd.DataFrame(rows)
+            if not is_pengurus_view and "email" in df_comp.columns and actor_email:
+                df_comp = df_comp[
+                    df_comp["email"].fillna("").astype(str).str.lower() == actor_email.lower()
+                ]
+
+            if df_comp.empty:
+                st.info("Belum ada keluhan/saran milik akun Anda.")
+            else:
+                if is_admin:
+                    csv_comp = df_comp.to_csv(index=False).encode("utf-8-sig")
+                    st.download_button(
+                        label="⬇️ Download Raw Data Keluhan / Saran (CSV)",
+                        data=csv_comp,
+                        file_name=f"keluhan_saran_raw_{date.today()}.csv",
+                        mime="text/csv",
+                    )
+                st.dataframe(df_comp, use_container_width=True)
         else:
             st.info("Belum ada keluhan/saran tercatat.")
     except Exception as e:
